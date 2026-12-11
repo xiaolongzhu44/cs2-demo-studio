@@ -1,0 +1,254 @@
+"""Pydantic data models matching the CS2 Demo Studio API contract."""
+
+from __future__ import annotations
+
+from typing import List, Optional, Union
+from pydantic import BaseModel, Field
+
+
+class HealthResponse(BaseModel):
+    ok: bool = True
+    version: str = "1.0.0"
+    demoparser2_available: bool = False
+    cs2_path: Optional[str] = None
+
+
+class DriveInfo(BaseModel):
+    path: str
+    label: str
+    free_gb: float
+    total_gb: float
+
+
+class SuggestedPath(BaseModel):
+    label: str
+    path: str
+    exists: bool
+
+
+class DrivesResponse(BaseModel):
+    drives: List[DriveInfo]
+    suggested_paths: List[SuggestedPath]
+
+
+class ScanStartRequest(BaseModel):
+    paths: List[str] = Field(default_factory=list)
+    extensions: List[str] = Field(default_factory=lambda: [".dem", ".demo"])
+    skip_system_dirs: bool = True
+
+
+class ScanStartResponse(BaseModel):
+    job_id: str
+
+
+class ScanStatusResponse(BaseModel):
+    job_id: str
+    status: str  # pending | running | completed | cancelled | error
+    scanned_dirs: int = 0
+    found_count: int = 0
+    current_path: str = ""
+    error: Optional[str] = None
+
+
+class DemoSummary(BaseModel):
+    id: int
+    path: str
+    filename: str
+    ext: str
+    size_bytes: int = 0
+    mtime: float = 0.0
+    engine: str = "unknown"  # source2 | source1 | unknown
+    map_name: str = ""
+    server_name: str = ""
+    client_name: str = ""
+    duration_sec: float = 0.0
+    tickrate: int = 64
+    total_ticks: int = 0
+    parsed: bool = False
+    highlight_count: int = 0
+    players_count: int = 0
+    score_ct: int = 0
+    score_t: int = 0
+    parse_error: Optional[str] = None
+
+
+class PlayerStats(BaseModel):
+    steamid: str = ""
+    name: str
+    team: str = ""  # CT | T | ""
+    kills: int = 0
+    deaths: int = 0
+    assists: int = 0
+    hs_kills: int = 0
+    hs_pct: float = 0.0
+    adr: float = 0.0
+    multi_3k: int = 0
+    multi_4k: int = 0
+    multi_5k: int = 0
+    clutches: int = 0
+
+
+class RoundInfo(BaseModel):
+    round_num: int
+    start_tick: int = 0
+    freeze_end_tick: int = 0
+    end_tick: int = 0
+    winner: str = ""  # CT | T | ""
+    reason: str = ""
+    ct_score: int = 0
+    t_score: int = 0
+    kills_count: int = 0
+
+
+class KillEvent(BaseModel):
+    tick: int
+    attacker: str = ""
+    victim: str = ""
+    weapon: str = ""
+    headshot: bool = False
+    wallbang: bool = False
+    thrusmoke: bool = False
+    noscope: bool = False
+    blind: bool = False
+    airshot: bool = False
+    attacker_team: str = ""
+    victim_team: str = ""
+
+
+class HighlightClip(BaseModel):
+    id: int
+    demo_id: int
+    demo_filename: str = ""
+    demo_path: str = ""
+    map_name: str = ""
+    round_num: int = 0
+    player_steamid: str = ""
+    player_name: str = ""
+    title: str = ""
+    category: str = "STYLE"  # 5K | 4K | 3K | CLUTCH | STYLE
+    tags: List[str] = Field(default_factory=list)
+    weapons: List[str] = Field(default_factory=list)
+    kill_count: int = 0
+    hs_count: int = 0
+    score: int = 0
+    start_tick: int = 0
+    end_tick: int = 0
+    first_kill_tick: int = 0
+    last_kill_tick: int = 0
+    duration_sec: float = 0.0
+    kills: List[KillEvent] = Field(default_factory=list)
+
+
+class QueuedClip(HighlightClip):
+    clip_id: int
+    order_index: int = 0
+    pre_roll_sec: float = 4.0
+    post_roll_sec: float = 2.5
+    note: str = ""
+    custom_start_tick: Optional[int] = None
+    custom_end_tick: Optional[int] = None
+
+
+class CreateClipRequest(BaseModel):
+    highlight_id: Optional[Union[int, str]] = None
+    demo_id: Optional[Union[int, str]] = None
+    demo_filename: Optional[str] = None
+    demo_path: Optional[str] = None
+    map_name: Optional[str] = None
+    round_num: int = 0
+    player_steamid: str = ""
+    player_name: str = ""
+    title: Optional[str] = None
+    category: str = "STYLE"
+    tags: List[str] = Field(default_factory=list)
+    weapons: List[str] = Field(default_factory=list)
+    kill_count: int = 0
+    hs_count: int = 0
+    score: int = 70
+    start_tick: Optional[int] = None
+    end_tick: Optional[int] = None
+    first_kill_tick: Optional[int] = None
+    last_kill_tick: Optional[int] = None
+    duration_sec: Optional[float] = None
+    kills: List[KillEvent] = Field(default_factory=list)
+    pre_roll_sec: float = 4.0
+    post_roll_sec: float = 2.5
+    note: str = ""
+    custom_start_tick: Optional[int] = None
+    custom_end_tick: Optional[int] = None
+
+
+class UpdateClipRequest(BaseModel):
+    title: Optional[str] = None
+    pre_roll_sec: Optional[float] = None
+    post_roll_sec: Optional[float] = None
+    note: Optional[str] = None
+    custom_start_tick: Optional[int] = None
+    custom_end_tick: Optional[int] = None
+
+
+class ReorderClipsRequest(BaseModel):
+    clip_ids: List[Union[int, str]]
+
+
+class ExportCfgRequest(BaseModel):
+    clip_ids: List[Union[int, str]] = Field(default_factory=list)
+    hide_hud: bool = True
+    xray: bool = False
+    hlae_mode: bool = False
+    fps: int = 120
+
+
+class ExportEdlRequest(BaseModel):
+    clip_ids: List[Union[int, str]] = Field(default_factory=list)
+    format: str = "edl"  # edl | csv | json
+
+
+class OpenFolderRequest(BaseModel):
+    path: str
+
+
+class LaunchCs2Request(BaseModel):
+    demo_path: str
+    start_tick: int = 0
+    player_name: str = ""
+
+
+class ReplayPlayerState(BaseModel):
+    name: str
+    steamid: str = ""
+    team: str = ""
+    x: float = 0.0
+    y: float = 0.0
+    yaw: float = 0.0
+    hp: int = 0
+    alive: bool = False
+    weapon: str = ""
+    has_c4: bool = False
+
+
+class ReplayFrame(BaseModel):
+    tick: int
+    players: List[ReplayPlayerState] = Field(default_factory=list)
+
+
+class ReplayBounds(BaseModel):
+    min_x: float
+    max_x: float
+    min_y: float
+    max_y: float
+
+
+class ReplayResponse(BaseModel):
+    map_name: str = ""
+    tickrate: int = 64
+    bounds: ReplayBounds
+    frames: List[ReplayFrame] = Field(default_factory=list)
+    kills: List[KillEvent] = Field(default_factory=list)
+
+
+class DemoDetailResponse(BaseModel):
+    demo: DemoSummary
+    players: List[PlayerStats] = Field(default_factory=list)
+    rounds: List[RoundInfo] = Field(default_factory=list)
+    highlights: List[HighlightClip] = Field(default_factory=list)

@@ -1,0 +1,921 @@
+"""Comprehensive QA test suite for CS2 集锦 Demo 查看器 (FragClip Studio).
+
+Covers:
+1. Synthetic PBDEMS2 (Source 2) & HL2DEMO (Source 1) demo header parsing
+2. Disk scanner (.dem & .demo discovery, ignored system/noisy directories, background jobs & cancel)
+3. Highlight detection engine (5K ACE, 4K, 3K, 1v3 clutch, style kills, pre/post-roll ticks)
+4. SQLite DB persistence & cache invalidation on mtime/size changes
+5. Fragmovie Clip Queue CRUD & reorder
+6. Exporters (.cfg standard & HLAE mode, CMX3600 .edl, .csv, .json)
+7. FastAPI REST endpoints end-to-end via TestClient
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+# ---------------------------------------------------------------------------
+# Synthetic binary demo builders (Source 2 PBDEMS2 & Source 1 HL2DEMO)
+# ---------------------------------------------------------------------------
+
+
+def _encode_varint(value: int) -> bytes:
+    """Encode an unsigned integer as protobuf base-128 varint."""
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            break
+    return bytes(out)
+
+
+def _encode_proto_string(field_number: int, text: str) -> bytes:
+    raw = text.encode("utf-8")
+    tag = (field_number << 3) | 2  # wire type 2 = length-delimited
+    return _encode_varint(tag) + _encode_varint(len(raw)) + raw
+
+
+def _encode_proto_varint_field(field_number: int, val: int) -> bytes:
+    tag = (field_number << 3) | 0  # wire type 0 = varint
+    return _encode_varint(tag) + _encode_varint(val)
+
+
+def build_synthetic_source2_demo(
+    map_name: str = "de_mirage",
+    server_name: str = "Valve CS2 Asia Server",
+    client_name: str = "s1mple",
+    game_directory: str = "csgo",
+) -> bytes:
+    """Build a valid minimal Source 2 (CS2) PBDEMS2 demo header binary."""
+    payload = b"".join(
+        [
+            _encode_proto_string(1, "PBDEMS2"),
+            _encode_proto_varint_field(2, 13999),
+            _encode_proto_string(3, server_name),
+            _encode_proto_string(4, client_name),
+            _encode_proto_string(5, map_name),
+            _encode_proto_string(6, game_directory),
+        ]
+    )
+    frame = _encode_varint(1) + _encode_varint(0) + _encode_varint(len(payload)) + payload
+    header = b"PBDEMS2\x00" + struct.pack("<II", 0, 0)
+    return header + frame + b"\x00" * 64
+
+
+def build_synthetic_source1_demo(
+    map_name: str = "de_inferno",
+    server_name: str = "CSGO Matchmaking Server",
+    client_name: str = "NiKo",
+    game_directory: str = "csgo",
+    playback_time: float = 2400.0,
+    playback_ticks: int = 153600,
+    playback_frames: int = 153600,
+) -> bytes:
+    """Build a valid minimal Source 1 (CS:GO) HL2DEMO binary header (1072 bytes)."""
+
+    def pad260(s: str) -> bytes:
+        b = s.encode("utf-8")[:259]
+        return b + b"\x00" * (260 - len(b))
+
+    return b"".join(
+        [
+            b"HL2DEMO\x00",
+            struct.pack("<ii", 4, 13875),
+            pad260(server_name),
+            pad260(client_name),
+            pad260(map_name),
+            pad260(game_directory),
+            struct.pack("<fiii", playback_time, playback_ticks, playback_frames, 0),
+        ]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Fixtures
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def isolated_db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Isolate SQLite DB per test using CS2_STUDIO_DB env var."""
+    db_file = tmp_path / "test_studio.db"
+    monkeypatch.setenv("CS2_STUDIO_DB", str(db_file))
+    return db_file
+
+
+@pytest.fixture()
+def demo_tree(tmp_path: Path) -> Path:
+    """Create a nested temp folder with .dem, .demo, ignored dirs, and corrupt files."""
+    root = tmp_path / "demos_root"
+    (root / "replays" / "match1").mkdir(parents=True)
+    (root / "replays" / "match2").mkdir(parents=True)
+    (root / "node_modules" / "pkg").mkdir(parents=True)
+    (root / ".git" / "objects").mkdir(parents=True)
+    (root / "Windows" / "System32").mkdir(parents=True)
+    (root / "$Recycle.Bin" / "S-1-5").mkdir(parents=True)
+
+    # Valid CS2 Source 2 .dem
+    (root / "replays" / "match1" / "mirage_ace.dem").write_bytes(
+        build_synthetic_source2_demo(
+            map_name="de_mirage",
+            server_name="Valve CS2 Singapore",
+            client_name="donk",
+        )
+    )
+    # Valid CS2 Source 2 .demo extension
+    (root / "replays" / "match2" / "anubis_clutch.demo").write_bytes(
+        build_synthetic_source2_demo(
+            map_name="de_anubis",
+            server_name="FACEIT Matchroom #99",
+            client_name="m0NESY",
+        )
+    )
+    # Valid CS:GO Source 1 .dem
+    (root / "replays" / "match2" / "legacy_inferno.dem").write_bytes(
+        build_synthetic_source1_demo(
+            map_name="de_inferno",
+            server_name="CSGO Official",
+            client_name="ZywOo",
+        )
+    )
+    # Corrupt .dem file (must not crash scanner)
+    (root / "replays" / "corrupt.dem").write_bytes(b"NOT_A_DEMO_FILE_12345")
+    # Non-demo file (must be ignored)
+    (root / "replays" / "notes.txt").write_text("not a demo", encoding="utf-8")
+
+    # Files inside ignored directories (must be skipped when skip_system_dirs=True)
+    (root / "node_modules" / "pkg" / "ignored_nm.dem").write_bytes(
+        build_synthetic_source2_demo(map_name="de_dust2")
+    )
+    (root / ".git" / "objects" / "ignored_git.demo").write_bytes(
+        build_synthetic_source2_demo(map_name="de_nuke")
+    )
+    (root / "Windows" / "System32" / "ignored_win.dem").write_bytes(
+        build_synthetic_source2_demo(map_name="de_overpass")
+    )
+    (root / "$Recycle.Bin" / "S-1-5" / "ignored_bin.dem").write_bytes(
+        build_synthetic_source2_demo(map_name="de_vertigo")
+    )
+
+    return root
+
+
+@pytest.fixture()
+def client(isolated_db_path: Path):
+    """Return a FastAPI TestClient wired to an isolated SQLite DB."""
+    from backend.app import create_app
+
+    app = create_app(db_path=isolated_db_path)
+    with TestClient(app) as tc:
+        yield tc
+
+
+# ---------------------------------------------------------------------------
+# 1. Scanner & Binary Header Parsing Tests
+# ---------------------------------------------------------------------------
+
+
+def test_peek_demo_header_source2_and_source1(tmp_path: Path):
+    from backend.scanner import peek_demo_header
+
+    s2_file = tmp_path / "cs2_match.demo"
+    s2_file.write_bytes(
+        build_synthetic_source2_demo(
+            map_name="de_ancient",
+            server_name="Perfect World CS2",
+            client_name="ropz",
+        )
+    )
+    s2 = peek_demo_header(str(s2_file))
+    assert s2["engine"] == "source2"
+    assert s2["map_name"] == "de_ancient"
+    assert s2["server_name"] == "Perfect World CS2"
+    assert s2["client_name"] == "ropz"
+
+    s1_file = tmp_path / "csgo_legacy.dem"
+    s1_file.write_bytes(
+        build_synthetic_source1_demo(
+            map_name="de_train",
+            server_name="Valve CSGO EU",
+            client_name="kennyS",
+            playback_time=1800.0,
+            playback_ticks=115200,
+        )
+    )
+    s1 = peek_demo_header(str(s1_file))
+    assert s1["engine"] == "source1"
+    assert s1["map_name"] == "de_train"
+    assert s1["server_name"] == "Valve CSGO EU"
+    assert s1["client_name"] == "kennyS"
+    assert s1["duration_sec"] == 1800.0
+    assert s1["total_ticks"] == 115200
+
+    corrupt_file = tmp_path / "broken.dem"
+    corrupt_file.write_bytes(b"BAD")
+    bad = peek_demo_header(str(corrupt_file))
+    assert bad["engine"] == "unknown"
+
+
+def test_scanner_finds_dem_and_demo_skips_ignored_and_filters_api(
+    client: TestClient, demo_tree: Path
+):
+    resp = client.post(
+        "/api/scan/start",
+        json={
+            "paths": [str(demo_tree)],
+            "extensions": [".dem", ".demo"],
+            "skip_system_dirs": True,
+        },
+    )
+    assert resp.status_code == 200
+    job_id = resp.json()["job_id"]
+    assert job_id
+
+    deadline = time.time() + 15
+    status_data: dict[str, Any] = {}
+    while time.time() < deadline:
+        st = client.get(f"/api/scan/status/{job_id}")
+        assert st.status_code == 200
+        status_data = st.json()
+        if status_data["status"] in ("completed", "error", "cancelled"):
+            break
+        time.sleep(0.05)
+
+    assert status_data["status"] == "completed", status_data
+    assert status_data["found_count"] == 4
+    assert status_data["scanned_dirs"] >= 3
+
+    demos_resp = client.get("/api/demos")
+    assert demos_resp.status_code == 200
+    demos = demos_resp.json()["demos"]
+    by_name = {d["filename"]: d for d in demos}
+
+    assert set(by_name.keys()) == {
+        "mirage_ace.dem",
+        "anubis_clutch.demo",
+        "legacy_inferno.dem",
+        "corrupt.dem",
+    }
+    for skipped in ("ignored_nm.dem", "ignored_git.demo", "ignored_win.dem", "ignored_bin.dem"):
+        assert skipped not in by_name
+
+    # Source 2 .dem
+    mirage = by_name["mirage_ace.dem"]
+    assert mirage["ext"] == ".dem"
+    assert mirage["engine"] == "source2"
+    assert mirage["map_name"] == "de_mirage"
+    assert "Singapore" in mirage["server_name"]
+    assert mirage["client_name"] == "donk"
+
+    # Source 2 .demo
+    anubis = by_name["anubis_clutch.demo"]
+    assert anubis["ext"] == ".demo"
+    assert anubis["engine"] == "source2"
+    assert anubis["map_name"] == "de_anubis"
+    assert "FACEIT" in anubis["server_name"]
+    assert anubis["client_name"] == "m0NESY"
+
+    # Source 1 .dem
+    legacy = by_name["legacy_inferno.dem"]
+    assert legacy["engine"] == "source1"
+    assert legacy["map_name"] == "de_inferno"
+
+    # API filters: ?ext=.demo, ?map=de_mirage, ?q=anubis, ?only_parsed=true
+    assert [d["filename"] for d in client.get("/api/demos", params={"ext": ".demo"}).json()["demos"]] == [
+        "anubis_clutch.demo"
+    ]
+    assert [d["filename"] for d in client.get("/api/demos", params={"map": "de_mirage"}).json()["demos"]] == [
+        "mirage_ace.dem"
+    ]
+    assert [d["filename"] for d in client.get("/api/demos", params={"q": "anubis"}).json()["demos"]] == [
+        "anubis_clutch.demo"
+    ]
+    assert client.get("/api/demos", params={"only_parsed": True}).json()["demos"] == []
+
+    # Cancel endpoint on existing job
+    cancel_resp = client.post(f"/api/scan/cancel/{job_id}")
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["ok"] is True
+
+    # Delete a demo record
+    del_resp = client.delete(f"/api/demos/{by_name['corrupt.dem']['id']}")
+    assert del_resp.status_code == 200
+    assert del_resp.json()["ok"] is True
+    assert len(client.get("/api/demos").json()["demos"]) == 3
+
+
+def test_parse_source1_and_corrupt_return_chinese_errors(
+    client: TestClient, demo_tree: Path
+):
+    job_id = client.post(
+        "/api/scan/start",
+        json={"paths": [str(demo_tree)], "extensions": [".dem", ".demo"], "skip_system_dirs": True},
+    ).json()["job_id"]
+    for _ in range(100):
+        if client.get(f"/api/scan/status/{job_id}").json()["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    demos = {d["filename"]: d for d in client.get("/api/demos").json()["demos"]}
+
+    for fname in ("legacy_inferno.dem", "corrupt.dem"):
+        did = demos[fname]["id"]
+        r = client.post(f"/api/demos/{did}/parse")
+        assert r.status_code == 400, f"Expected 400 for {fname}, got {r.status_code}: {r.text}"
+        detail = r.json()["detail"]
+        assert any("\u4e00" <= ch <= "\u9fff" for ch in detail), f"Expected Chinese error, got: {detail}"
+
+
+# ---------------------------------------------------------------------------
+# 2. Highlight Detection Engine Tests
+# ---------------------------------------------------------------------------
+
+
+def _make_kill(
+    round_num: int,
+    tick: int,
+    attacker: str,
+    attacker_sid: str,
+    attacker_team: str,
+    victim: str,
+    victim_sid: str,
+    victim_team: str,
+    weapon: str = "ak47",
+    *,
+    headshot: bool = False,
+    noscope: bool = False,
+    wallbang: bool = False,
+    thrusmoke: bool = False,
+    blind: bool = False,
+    airshot: bool = False,
+) -> dict[str, Any]:
+    return {
+        "round_num": round_num,
+        "tick": tick,
+        "attacker": attacker,
+        "attacker_steamid": attacker_sid,
+        "attacker_team": attacker_team,
+        "victim": victim,
+        "victim_steamid": victim_sid,
+        "victim_team": victim_team,
+        "weapon": weapon,
+        "headshot": headshot,
+        "noscope": noscope,
+        "wallbang": wallbang,
+        "thrusmoke": thrusmoke,
+        "blind": blind,
+        "airshot": airshot,
+    }
+
+
+def test_highlight_detection_5k_4k_3k_clutch_style_and_ticks():
+    from backend.highlights import detect_highlights
+
+    tickrate = 64
+    demo_meta = {
+        "id": 42,
+        "filename": "mirage_highlights.dem",
+        "path": r"C:\demos\mirage_highlights.dem",
+        "map_name": "de_mirage",
+    }
+    ct_roster = ["s_donk", "s_ct1", "s_ct2", "s_ct3", "s_ct4"]
+    t_roster = ["s_monesy", "s_t1", "s_t2", "s_t3", "s_t4"]
+    rounds = [
+        {"round_num": 1, "start_tick": 1000, "freeze_end_tick": 1640, "end_tick": 6000, "winner": "CT", "ct_players": ct_roster, "t_players": ["s_t1", "s_t2", "s_t3", "s_t4", "s_t5"]},
+        {"round_num": 2, "start_tick": 7000, "freeze_end_tick": 7640, "end_tick": 12000, "winner": "T", "ct_players": ct_roster, "t_players": t_roster},
+        {"round_num": 3, "start_tick": 13000, "freeze_end_tick": 13640, "end_tick": 20000, "winner": "CT", "ct_players": ["s_zywoo", "s_cta", "s_ctb", "s_ctc", "s_ctd"], "t_players": ["s_t1", "s_t2", "s_t3", "s_t4", "s_t5"]},
+        {"round_num": 4, "start_tick": 21000, "freeze_end_tick": 21640, "end_tick": 26000, "winner": "T", "ct_players": ct_roster, "t_players": ["s_niko", "s_t1", "s_t2", "s_t3", "s_t4"]},
+        {"round_num": 5, "start_tick": 27000, "freeze_end_tick": 27640, "end_tick": 32000, "winner": "CT", "ct_players": ["s_s1mple", "s_ropz", "s_ct2", "s_ct3", "s_ct4"], "t_players": ["s_t1", "s_t2", "s_t3", "s_t4", "s_t5"]},
+    ]
+
+    kills = [
+        # Round 1: donk 5K ACE with AWP (noscope + wallbang + thrusmoke)
+        _make_kill(1, 2000, "donk", "s_donk", "CT", "t1", "s_t1", "T", "awp", headshot=True, noscope=True),
+        _make_kill(1, 2120, "donk", "s_donk", "CT", "t2", "s_t2", "T", "awp", wallbang=True, thrusmoke=True),
+        _make_kill(1, 2250, "donk", "s_donk", "CT", "t3", "s_t3", "T", "awp"),
+        _make_kill(1, 2400, "donk", "s_donk", "CT", "t4", "s_t4", "T", "awp", headshot=True),
+        _make_kill(1, 2600, "donk", "s_donk", "CT", "t5", "s_t5", "T", "awp"),
+        # Round 2: m0NESY 4K with AK-47 (rapid <=4s, blind + airshot)
+        _make_kill(2, 8000, "m0NESY", "s_monesy", "T", "ct1", "s_ct1", "CT", "ak47", headshot=True, blind=True),
+        _make_kill(2, 8050, "m0NESY", "s_monesy", "T", "ct2", "s_ct2", "CT", "ak47", headshot=True, airshot=True),
+        _make_kill(2, 8100, "m0NESY", "s_monesy", "T", "ct3", "s_ct3", "CT", "ak47", headshot=True),
+        _make_kill(2, 8140, "m0NESY", "s_monesy", "T", "ct4", "s_ct4", "CT", "ak47", headshot=True),
+        # Round 3: 4 CT teammates die (2 T players also die), leaving ZywOo in 1v3 clutch
+        _make_kill(3, 14000, "t1", "s_t1", "T", "ct_a", "s_cta", "CT", "ak47"),
+        _make_kill(3, 14100, "ct_b", "s_ctb", "CT", "t4", "s_t4", "T", "m4a1"),
+        _make_kill(3, 14200, "ct_c", "s_ctc", "CT", "t5", "s_t5", "T", "m4a1"),
+        _make_kill(3, 14300, "t2", "s_t2", "T", "ct_b", "s_ctb", "CT", "ak47"),
+        _make_kill(3, 14400, "t3", "s_t3", "T", "ct_c", "s_ctc", "CT", "ak47"),
+        _make_kill(3, 14500, "t1", "s_t1", "T", "ct_d", "s_ctd", "CT", "ak47"),
+        _make_kill(3, 15000, "ZywOo", "s_zywoo", "CT", "t1", "s_t1", "T", "deagle", headshot=True),
+        _make_kill(3, 15250, "ZywOo", "s_zywoo", "CT", "t2", "s_t2", "T", "deagle", headshot=True),
+        _make_kill(3, 15600, "ZywOo", "s_zywoo", "CT", "t3", "s_t3", "T", "deagle", headshot=True),
+        # Round 4: NiKo clean 3K (non-clutch)
+        _make_kill(4, 22000, "NiKo", "s_niko", "T", "ct1", "s_ct1", "CT", "deagle", headshot=True),
+        _make_kill(4, 22400, "NiKo", "s_niko", "T", "ct2", "s_ct2", "CT", "deagle", headshot=True),
+        _make_kill(4, 22900, "NiKo", "s_niko", "T", "ct3", "s_ct3", "CT", "deagle", headshot=True),
+        # Round 5: s1mple single-kill style highlight (noscope + thrusmoke + airshot) + ropz knife kill
+        _make_kill(
+            5, 28000, "s1mple", "s_s1mple", "CT", "t1", "s_t1", "T", "awp",
+            noscope=True, thrusmoke=True, airshot=True,
+        ),
+        _make_kill(5, 28500, "ropz", "s_ropz", "CT", "t2", "s_t2", "T", "weapon_knife_karambit"),
+    ]
+
+    highlights, player_feats = detect_highlights(demo_meta, rounds, kills, tickrate=tickrate)
+
+    by_player = {h["player_name"]: h for h in highlights}
+    assert {"donk", "m0NESY", "ZywOo", "NiKo", "s1mple", "ropz"}.issubset(by_player.keys())
+
+    # 1. 5K ACE (score >= 98, tags include 五杀 ACE, 盲狙, 穿烟, 穿墙, pre/post roll exact)
+    ace = by_player["donk"]
+    assert ace["category"] == "5K"
+    assert ace["kill_count"] == 5
+    assert ace["score"] >= 98
+    assert "五杀 ACE" in ace["tags"]
+    assert {"盲狙", "穿烟", "穿墙"}.issubset(set(ace["tags"]))
+    assert ace["start_tick"] == max(1000, 2000 - 4 * tickrate)
+    assert ace["end_tick"] == min(6000, 2600 + int(2.5 * tickrate))
+    assert player_feats["s_donk"]["multi_5k"] == 1
+
+    # 2. 4K (score >= 88, tags include 四杀, 致盲, 空中击杀, 瞬杀, 全爆头)
+    quad = by_player["m0NESY"]
+    assert quad["category"] == "4K"
+    assert quad["kill_count"] == 4
+    assert quad["score"] >= 88
+    assert {"四杀", "致盲", "空中击杀", "瞬杀", "全爆头"}.issubset(set(quad["tags"]))
+    assert quad["start_tick"] == max(7000, 8000 - 4 * tickrate)
+    assert quad["end_tick"] == min(12000, 8140 + int(2.5 * tickrate))
+    assert player_feats["s_monesy"]["multi_4k"] == 1
+
+    # 3. 1v3 Clutch (category CLUTCH, score >= 85)
+    clutch = by_player["ZywOo"]
+    assert clutch["category"] == "CLUTCH"
+    assert clutch["kill_count"] == 3
+    assert clutch["score"] >= 85
+    assert "1v3 残局" in clutch["tags"]
+    assert player_feats["s_zywoo"]["clutches"] == 1
+
+    # 4. 3K (category 3K, score >= 75)
+    triple = by_player["NiKo"]
+    assert triple["category"] == "3K"
+    assert triple["kill_count"] == 3
+    assert triple["score"] >= 75
+    assert player_feats["s_niko"]["multi_3k"] == 1
+
+    # 5. Style kills (noscope + thrusmoke + airshot, and knife kill)
+    style = by_player["s1mple"]
+    assert style["category"] == "STYLE"
+    assert {"盲狙", "穿烟", "空中击杀"}.issubset(set(style["tags"]))
+    assert style["score"] >= 74
+
+    knife = by_player["ropz"]
+    assert knife["category"] == "STYLE"
+    assert "刀杀" in knife["tags"]
+
+    # 6. Pre-roll clamping to round_start when kill happens <4s after round start
+    short_round = [{"round_num": 1, "start_tick": 1950, "end_tick": 2050, "winner": "CT"}]
+    short_kills = [
+        _make_kill(1, 2000, "donk", "s_donk", "CT", "t1", "s_t1", "T", "awp", noscope=True),
+    ]
+    clamped_hl, _ = detect_highlights(demo_meta, short_round, short_kills, tickrate=64)
+    assert clamped_hl[0]["start_tick"] == 1950
+    assert clamped_hl[0]["end_tick"] == 2050
+
+
+# ---------------------------------------------------------------------------
+# 3. SQLite DB Persistence & Cache Invalidation Tests
+# ---------------------------------------------------------------------------
+
+
+def test_sqlite_persistence_and_cache_invalidation(tmp_path: Path):
+    from backend.db import StudioDB
+
+    db_path = tmp_path / "cache_test.db"
+    demo_file = tmp_path / "cache_match.dem"
+    demo_file.write_bytes(build_synthetic_source2_demo(map_name="de_mirage"))
+    st1 = os.stat(demo_file)
+
+    db = StudioDB(db_path=db_path)
+    demo = db.upsert_scanned_demo(
+        {
+            "path": str(demo_file),
+            "filename": demo_file.name,
+            "ext": ".dem",
+            "size_bytes": st1.st_size,
+            "mtime": st1.st_mtime,
+            "engine": "source2",
+            "map_name": "de_mirage",
+        }
+    )
+    demo_id = demo["id"]
+    assert demo["parsed"] is False
+    assert db.is_cache_valid(demo_id) is False
+
+    # Save parsed data + highlights
+    db.save_parsed_demo(
+        demo_id=demo_id,
+        summary_updates={"map_name": "de_mirage", "score_ct": 13, "score_t": 9, "tickrate": 64},
+        players=[{"steamid": "1", "name": "donk", "team": "CT", "kills": 28, "deaths": 12}],
+        rounds=[{"round_num": 1, "start_tick": 100, "end_tick": 2000, "winner": "CT"}],
+        highlights=[
+            {
+                "demo_filename": demo_file.name,
+                "demo_path": str(demo_file),
+                "map_name": "de_mirage",
+                "round_num": 5,
+                "player_steamid": "1",
+                "player_name": "donk",
+                "title": "五杀 ACE · AWP",
+                "category": "5K",
+                "tags": ["五杀 ACE"],
+                "weapons": ["AWP"],
+                "kill_count": 5,
+                "hs_count": 3,
+                "score": 98,
+                "start_tick": 1000,
+                "end_tick": 1800,
+                "first_kill_tick": 1256,
+                "last_kill_tick": 1640,
+                "duration_sec": 12.5,
+                "kills": [],
+            }
+        ],
+        file_mtime=st1.st_mtime,
+        file_size=st1.st_size,
+    )
+
+    # Re-open DB from disk to verify persistence
+    db2 = StudioDB(db_path=db_path)
+    assert db2.is_cache_valid(demo_id) is True
+    state = db2.get_demo_cache_state(demo_id)
+    assert state is not None
+    assert state["demo"]["parsed"] is True
+    assert state["demo"]["highlight_count"] == 1
+    assert len(state["highlights"]) == 1
+
+    # Modify file size & mtime on disk -> cache MUST invalidate
+    demo_file.write_bytes(build_synthetic_source2_demo(map_name="de_mirage") + b"\x01" * 128)
+    os.utime(demo_file, (st1.st_atime + 10, st1.st_mtime + 10))
+    st2 = os.stat(demo_file)
+
+    assert db2.is_cache_valid(demo_id) is False
+
+    # Re-scanning the changed file invalidates parsed flag & stale highlights
+    updated = db2.upsert_scanned_demo(
+        {
+            "path": str(demo_file),
+            "filename": demo_file.name,
+            "ext": ".dem",
+            "size_bytes": st2.st_size,
+            "mtime": st2.st_mtime,
+            "engine": "source2",
+            "map_name": "de_mirage",
+        }
+    )
+    assert updated["parsed"] is False
+    assert updated["highlight_count"] == 0
+    assert db2.list_highlights(demo_id=demo_id) == []
+
+
+# ---------------------------------------------------------------------------
+# 4. Health, Drives, Highlights Filtering & System Endpoints
+# ---------------------------------------------------------------------------
+
+
+def test_health_drives_and_launch_cs2(client: TestClient, demo_tree: Path):
+    h = client.get("/api/health")
+    assert h.status_code == 200
+    hd = h.json()
+    assert hd["ok"] is True
+    assert hd["demoparser2_available"] is True
+
+    dr = client.get("/api/drives")
+    assert dr.status_code == 200
+    dd = dr.json()
+    assert len(dd["drives"]) >= 1
+    for key in ("path", "label", "free_gb", "total_gb"):
+        assert key in dd["drives"][0]
+    assert isinstance(dd["suggested_paths"], list)
+
+    demo_file = demo_tree / "replays" / "match1" / "mirage_ace.dem"
+    launch = client.post(
+        "/api/system/launch-cs2",
+        json={"demo_path": str(demo_file), "start_tick": 12800, "player_name": "donk"},
+    )
+    assert launch.status_code == 200
+    ld = launch.json()
+    assert "playdemo" in ld["command"]
+    assert "demo_gototick 12800" in ld["command"]
+    assert 'spec_player "donk"' in ld["command"]
+
+
+def test_highlights_hub_filtering_via_api(client: TestClient, demo_tree: Path):
+    demo_file = demo_tree / "replays" / "match1" / "mirage_ace.dem"
+    st = os.stat(demo_file)
+    db = client.app.state.db
+    demo = db.upsert_scanned_demo(
+        {
+            "path": str(demo_file),
+            "filename": demo_file.name,
+            "ext": ".dem",
+            "size_bytes": st.st_size,
+            "mtime": st.st_mtime,
+            "engine": "source2",
+            "map_name": "de_mirage",
+        }
+    )
+    db.save_parsed_demo(
+        demo_id=demo["id"],
+        summary_updates={"map_name": "de_mirage", "score_ct": 13, "score_t": 7},
+        players=[{"steamid": "1", "name": "donk", "team": "CT", "kills": 30, "deaths": 10}],
+        rounds=[{"round_num": 1, "start_tick": 100, "end_tick": 2000, "winner": "CT"}],
+        highlights=[
+            {
+                "demo_filename": demo_file.name,
+                "demo_path": str(demo_file),
+                "map_name": "de_mirage",
+                "round_num": 5,
+                "player_steamid": "1",
+                "player_name": "donk",
+                "title": "五杀 ACE · AWP",
+                "category": "5K",
+                "tags": ["五杀 ACE", "盲狙"],
+                "weapons": ["AWP"],
+                "kill_count": 5,
+                "hs_count": 2,
+                "score": 98,
+                "start_tick": 1000,
+                "end_tick": 1800,
+                "first_kill_tick": 1256,
+                "last_kill_tick": 1640,
+                "duration_sec": 12.5,
+                "kills": [],
+            },
+            {
+                "demo_filename": demo_file.name,
+                "demo_path": str(demo_file),
+                "map_name": "de_mirage",
+                "round_num": 9,
+                "player_steamid": "2",
+                "player_name": "ZywOo",
+                "title": "1v3 残局 · Desert Eagle",
+                "category": "CLUTCH",
+                "tags": ["1v3 残局"],
+                "weapons": ["Desert Eagle"],
+                "kill_count": 3,
+                "hs_count": 3,
+                "score": 87,
+                "start_tick": 5000,
+                "end_tick": 6200,
+                "first_kill_tick": 5256,
+                "last_kill_tick": 6040,
+                "duration_sec": 18.75,
+                "kills": [],
+            },
+        ],
+        file_mtime=st.st_mtime,
+        file_size=st.st_size,
+    )
+
+    # Check GET /api/demos/{id}
+    detail = client.get(f"/api/demos/{demo['id']}").json()
+    assert detail["demo"]["parsed"] is True
+    assert len(detail["highlights"]) == 2
+
+    # Check GET /api/highlights filters
+    all_hl = client.get("/api/highlights").json()["highlights"]
+    assert len(all_hl) == 2
+    assert len(client.get("/api/highlights", params={"player": "donk"}).json()["highlights"]) == 1
+    assert len(client.get("/api/highlights", params={"category": "5K/ACE"}).json()["highlights"]) == 1
+    assert len(client.get("/api/highlights", params={"category": "CLUTCH"}).json()["highlights"]) == 1
+    assert len(client.get("/api/highlights", params={"weapon": "AWP"}).json()["highlights"]) == 1
+    assert len(client.get("/api/highlights", params={"min_score": 95}).json()["highlights"]) == 1
+    assert len(client.get("/api/highlights", params={"map": "de_mirage"}).json()["highlights"]) == 2
+
+    # Regression: POST /api/clips with only highlight_id must preserve highlight metadata
+    ace_hl = next(h for h in all_hl if h["player_name"] == "donk")
+    clip_from_hl = client.post(
+        "/api/clips", json={"highlight_id": ace_hl["id"], "note": "从高光一键加入"}
+    )
+    assert clip_from_hl.status_code == 200
+    cdata = clip_from_hl.json()
+    assert cdata["title"] == "五杀 ACE · AWP"
+    assert cdata["round_num"] == 5
+    assert cdata["category"] == "5K"
+    assert cdata["score"] == 98
+    assert cdata["kill_count"] == 5
+    assert cdata["hs_count"] == 2
+    assert cdata["start_tick"] == 1000
+    assert cdata["end_tick"] == 1800
+
+
+# ---------------------------------------------------------------------------
+# 5. Clip Queue CRUD, Reorder & Exporters (.cfg / HLAE / EDL / CSV / JSON)
+# ---------------------------------------------------------------------------
+
+
+def test_clip_queue_crud_reorder_and_exporters(client: TestClient, demo_tree: Path):
+    demo_path = str(demo_tree / "replays" / "match1" / "mirage_ace.dem")
+
+    clip_payload_1 = {
+        "demo_id": 1,
+        "demo_filename": "mirage_ace.dem",
+        "demo_path": demo_path,
+        "map_name": "de_mirage",
+        "round_num": 5,
+        "player_steamid": "76561198000000001",
+        "player_name": "donk",
+        "title": "五杀 ACE · AWP",
+        "category": "5K",
+        "tags": ["五杀 ACE", "盲狙"],
+        "weapons": ["AWP"],
+        "kill_count": 5,
+        "hs_count": 2,
+        "score": 98,
+        "start_tick": 10000,
+        "end_tick": 11200,
+        "first_kill_tick": 10256,
+        "last_kill_tick": 11040,
+        "duration_sec": 18.75,
+        "kills": [],
+        "pre_roll_sec": 4.0,
+        "post_roll_sec": 2.5,
+        "note": "开场高能片段",
+    }
+    clip_payload_2 = {
+        **clip_payload_1,
+        "round_num": 12,
+        "player_name": "m0NESY",
+        "title": "1v3 残局 · Desert Eagle",
+        "category": "CLUTCH",
+        "tags": ["1v3 残局"],
+        "weapons": ["Desert Eagle"],
+        "kill_count": 3,
+        "score": 89,
+        "start_tick": 24000,
+        "end_tick": 25200,
+        "first_kill_tick": 24256,
+        "last_kill_tick": 25040,
+        "note": "结尾高光",
+    }
+
+    r1 = client.post("/api/clips", json=clip_payload_1)
+    assert r1.status_code == 200, r1.text
+    cid1 = r1.json()["clip_id"]
+
+    r2 = client.post("/api/clips", json=clip_payload_2)
+    assert r2.status_code == 200, r2.text
+    cid2 = r2.json()["clip_id"]
+
+    assert len(client.get("/api/clips").json()["clips"]) == 2
+
+    # Patch clip 1 (update pre_roll_sec, post_roll_sec, note)
+    rp = client.patch(
+        f"/api/clips/{cid1}",
+        json={"pre_roll_sec": 5.0, "post_roll_sec": 3.5, "note": "慢动作镜头"},
+    )
+    assert rp.status_code == 200, rp.text
+    patched = rp.json()
+    assert patched["pre_roll_sec"] == 5.0
+    assert patched["post_roll_sec"] == 3.5
+    assert patched["note"] == "慢动作镜头"
+    assert patched["custom_start_tick"] == 10256 - int(5.0 * 64)
+    assert patched["custom_end_tick"] == 11040 + int(3.5 * 64)
+
+    # Reorder clips: [cid2, cid1]
+    ro = client.post("/api/clips/reorder", json={"clip_ids": [cid2, cid1]})
+    assert ro.status_code == 200, ro.text
+    ordered_ids = [c["clip_id"] for c in client.get("/api/clips").json()["clips"]]
+    assert ordered_ids == [cid2, cid1]
+
+    # Export standard CS2 .cfg
+    cfg_std = client.post(
+        "/api/export/cfg",
+        json={
+            "clip_ids": [cid2, cid1],
+            "hide_hud": True,
+            "xray": False,
+            "hlae_mode": False,
+            "fps": 120,
+        },
+    )
+    assert cfg_std.status_code == 200, cfg_std.text
+    cfg_data = cfg_std.json()
+    assert cfg_data["filename"].endswith(".cfg")
+    content = cfg_data["content"]
+    assert "playdemo" in content
+    assert "demo_gototick" in content
+    assert "cl_draw_only_deathnotices 1" in content
+    assert "spec_show_xray 0" in content
+    assert 'bind "F6"' in content and 'bind "F7"' in content and 'bind "F8"' in content
+
+    # Export HLAE .cfg
+    cfg_hlae = client.post(
+        "/api/export/cfg",
+        json={
+            "clip_ids": [cid2, cid1],
+            "hide_hud": True,
+            "xray": False,
+            "hlae_mode": True,
+            "fps": 240,
+        },
+    )
+    assert cfg_hlae.status_code == 200, cfg_hlae.text
+    hlae_content = cfg_hlae.json()["content"]
+    assert "mirv_cmd" in hlae_content
+    assert "startmovie" in hlae_content
+    assert "host_framerate 240" in hlae_content
+
+    # Export EDL / CSV / JSON
+    edl = client.post("/api/export/edl", json={"clip_ids": [cid2, cid1], "format": "edl"})
+    assert edl.status_code == 200
+    assert edl.json()["filename"].endswith(".edl")
+    assert "TITLE: FRAGCLIP STUDIO TIMELINE" in edl.json()["content"]
+    assert "001  CS2_001" in edl.json()["content"]
+
+    csv_r = client.post("/api/export/edl", json={"clip_ids": [cid2, cid1], "format": "csv"})
+    assert csv_r.status_code == 200
+    assert csv_r.json()["filename"].endswith(".csv")
+    assert "donk" in csv_r.json()["content"] and "m0NESY" in csv_r.json()["content"]
+
+    json_r = client.post("/api/export/edl", json={"clip_ids": [cid2, cid1], "format": "json"})
+    assert json_r.status_code == 200
+    assert json_r.json()["filename"].endswith(".json")
+    parsed_json = json.loads(json_r.json()["content"])
+    assert parsed_json["clip_count"] == 2
+    assert len(parsed_json["clips"]) == 2
+
+    # Delete clip 1
+    rd = client.delete(f"/api/clips/{cid1}")
+    assert rd.status_code == 200
+    assert rd.json()["ok"] is True
+    assert [c["clip_id"] for c in client.get("/api/clips").json()["clips"]] == [cid2]
+
+
+# ---------------------------------------------------------------------------
+# 6. Real CS2 Demo End-to-End Integration Test (runs if local CS2 demo exists)
+# ---------------------------------------------------------------------------
+
+
+REAL_DEMO_CANDIDATE = Path(
+    r"D:\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\99.dem"
+)
+
+
+@pytest.mark.skipif(
+    not REAL_DEMO_CANDIDATE.is_file(),
+    reason="Local real CS2 demo fixture not present",
+)
+def test_real_cs2_demo_scan_parse_highlights_and_2d_replay(client: TestClient):
+    # Scan single real demo file
+    job_id = client.post(
+        "/api/scan/start",
+        json={"paths": [str(REAL_DEMO_CANDIDATE)], "extensions": [".dem", ".demo"]},
+    ).json()["job_id"]
+    for _ in range(100):
+        st = client.get(f"/api/scan/status/{job_id}").json()
+        if st["status"] in ("completed", "error"):
+            break
+        time.sleep(0.05)
+
+    demos = client.get("/api/demos").json()["demos"]
+    assert len(demos) == 1
+    demo_id = demos[0]["id"]
+    assert demos[0]["engine"] == "source2"
+    assert demos[0]["map_name"]
+
+    # Deep parse
+    parsed = client.post(f"/api/demos/{demo_id}/parse")
+    assert parsed.status_code == 200, parsed.text
+    pdata = parsed.json()
+    assert pdata["demo"]["parsed"] is True
+    assert len(pdata["players"]) >= 2
+    assert len(pdata["rounds"]) >= 1
+    assert len(pdata["highlights"]) >= 1
+
+    # 2D Radar Replay for first highlight
+    hl = pdata["highlights"][0]
+    replay = client.get(
+        f"/api/demos/{demo_id}/replay",
+        params={"start_tick": hl["start_tick"], "end_tick": hl["end_tick"], "step": 16},
+    )
+    assert replay.status_code == 200, replay.text
+    rdata = replay.json()
+    assert rdata["map_name"]
+    assert len(rdata["frames"]) >= 1
+    assert "bounds" in rdata and rdata["bounds"]["max_x"] > rdata["bounds"]["min_x"]
+
