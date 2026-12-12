@@ -4,6 +4,7 @@ import {
   FolderKanban,
   Flame,
   Radar,
+  ClipboardCheck,
   Clapperboard,
   Cpu,
   CheckCircle2,
@@ -32,6 +33,7 @@ const NAV_ITEMS: {
   { id: 'library', label: 'Demo 库', sublabel: '战绩面板 · 批量解析', icon: FolderKanban },
   { id: 'highlights', label: '高光发现', sublabel: '五杀 · 残局 · 花式击杀', icon: Flame },
   { id: 'radar', label: '2D 战术回放', sublabel: '雷达走位 · 击杀轴预览', icon: Radar },
+  { id: 'review', label: '比赛复盘', sublabel: '选位 · 路线 · 急停 · 建议', icon: ClipboardCheck },
   { id: 'clips', label: '集锦清单 & 导出', sublabel: 'HLAE / CFG / EDL 剪辑', icon: Clapperboard },
 ];
 

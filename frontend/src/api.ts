@@ -9,6 +9,7 @@ import type {
   HealthResponse,
   HighlightClip,
   LaunchCs2Response,
+  MatchReviewResponse,
   QueuedClip,
   ReplayResponse,
   ScanStartPayload,
@@ -231,5 +232,32 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  getMatchReview(
+    demoId: number,
+    steamid?: string,
+    force = false,
+  ): Promise<MatchReviewResponse> {
+    const sp = new URLSearchParams();
+    if (steamid) sp.set('steamid', steamid);
+    if (force) sp.set('force', 'true');
+    const qs = sp.toString();
+    return request<MatchReviewResponse>(
+      `/api/demos/${demoId}/review${qs ? `?${qs}` : ''}`,
+    );
+  },
+
+  exportReviewReport(
+    demoId: number,
+    steamid?: string,
+  ): Promise<{ filename: string; content: string }> {
+    return request<{ filename: string; content: string }>(
+      `/api/demos/${demoId}/review/export`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ steamid: steamid || null }),
+      },
+    );
   },
 };

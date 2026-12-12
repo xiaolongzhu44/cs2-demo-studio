@@ -14,9 +14,10 @@ import {
   Play,
   Trophy,
   AlertTriangle,
+  ClipboardCheck,
 } from 'lucide-react';
 import { api } from '../api';
-import type { DemoDetailResponse, HighlightClip, PlayerStats, RadarTarget } from '../types';
+import type { DemoDetailResponse, HighlightClip, PlayerStats, RadarTarget, ReviewTarget } from '../types';
 import {
   buildCs2JumpCommand,
   copyToClipboard,
@@ -39,6 +40,7 @@ interface DemoDetailDrawerProps {
   queuedHighlightIds: Set<number>;
   onParseComplete: () => void;
   onOpenRadar: (target: RadarTarget) => void;
+  onOpenReview: (target: ReviewTarget) => void;
   onAddClip: (highlight: HighlightClip) => Promise<void>;
   onFilterPlayerHighlights: (playerName: string) => void;
   onToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, description?: string) => void;
@@ -52,6 +54,7 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
   queuedHighlightIds,
   onParseComplete,
   onOpenRadar,
+  onOpenReview,
   onAddClip,
   onFilterPlayerHighlights,
   onToast,
@@ -182,6 +185,7 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
                 <th className="text-right py-2 px-2 font-medium">ADR</th>
                 <th className="text-center py-2 px-2 font-medium">3K / 4K / 5K</th>
                 <th className="text-center py-2 px-2 font-medium">残局</th>
+                <th className="text-right py-2 px-2.5 font-medium">复盘</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -238,6 +242,23 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
                         </span>
                       ) : (
                         <span className="text-slate-600">0</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2.5 text-right">
+                      {demo && (
+                        <button
+                          onClick={() =>
+                            onOpenReview({
+                              demoId: demo.id,
+                              steamid: p.steamid || undefined,
+                            })
+                          }
+                          title={`进入 ${p.name} 的本场逐回合复盘`}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/15 hover:bg-amber-500 hover:text-[#0b0e14] text-amber-300 border border-amber-500/40 text-[10px] font-bold transition-colors cursor-pointer"
+                        >
+                          <ClipboardCheck className="w-3 h-3" />
+                          <span>复盘</span>
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -302,6 +323,13 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             {demo && (
               <>
+                <button
+                  onClick={() => onOpenReview({ demoId: demo.id })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 text-xs font-bold cursor-pointer"
+                >
+                  <ClipboardCheck className="w-3.5 h-3.5" />
+                  <span>进入复盘</span>
+                </button>
                 <button
                   onClick={handleParse}
                   disabled={parsing}

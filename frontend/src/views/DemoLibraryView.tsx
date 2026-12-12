@@ -13,9 +13,10 @@ import {
   ChevronRight,
   Layers,
   StopCircle,
+  ClipboardCheck,
 } from 'lucide-react';
 import { api } from '../api';
-import type { DemoSummary, HighlightClip, RadarTarget } from '../types';
+import type { DemoSummary, HighlightClip, RadarTarget, ReviewTarget } from '../types';
 import {
   formatBytes,
   formatDate,
@@ -33,6 +34,7 @@ interface DemoLibraryViewProps {
   onRefresh: () => Promise<void>;
   onGoToScanner: () => void;
   onOpenRadar: (target: RadarTarget) => void;
+  onOpenReview: (target: ReviewTarget) => void;
   onAddClip: (highlight: HighlightClip) => Promise<void>;
   onFilterPlayerHighlights: (playerName: string) => void;
   onToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, description?: string) => void;
@@ -45,6 +47,7 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
   onRefresh,
   onGoToScanner,
   onOpenRadar,
+  onOpenReview,
   onAddClip,
   onFilterPlayerHighlights,
   onToast,
@@ -408,6 +411,18 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
                           <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenReview({ demoId: demo.id });
+                            }}
+                            title="进入比赛复盘 (选位/路线/急停/改进建议)"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border bg-sky-500/12 hover:bg-sky-500/22 text-sky-300 border-sky-500/40 transition-colors cursor-pointer"
+                          >
+                            <ClipboardCheck className="w-3.5 h-3.5" />
+                            <span>进入复盘</span>
+                          </button>
+
+                          <button
                             onClick={(e) => handleParseOne(e, demo)}
                             disabled={isParsing}
                             className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
@@ -463,6 +478,10 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
         onOpenRadar={(target) => {
           setSelectedDemoId(null);
           onOpenRadar(target);
+        }}
+        onOpenReview={(target) => {
+          setSelectedDemoId(null);
+          onOpenReview(target);
         }}
         onAddClip={onAddClip}
         onFilterPlayerHighlights={(name) => {

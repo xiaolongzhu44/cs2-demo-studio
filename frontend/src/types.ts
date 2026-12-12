@@ -1,4 +1,4 @@
-export type NavTab = 'scanner' | 'library' | 'highlights' | 'radar' | 'clips';
+export type NavTab = 'scanner' | 'library' | 'highlights' | 'radar' | 'review' | 'clips';
 
 export interface HealthResponse {
   ok: boolean;
@@ -232,4 +232,214 @@ export interface ToastItem {
   type: 'success' | 'error' | 'info' | 'warning';
   title: string;
   description?: string;
+}
+
+// ------------------------------------------------------------------
+// Match Review & Coaching (复盘功能)
+// ------------------------------------------------------------------
+
+export interface ReviewPlayerOption {
+  steamid: string;
+  name: string;
+  team: string;
+  kills: number;
+  deaths: number;
+}
+
+export interface ReviewSelectedPlayer {
+  steamid: string;
+  name: string;
+  team: string;
+}
+
+export interface ReviewDimensionScores {
+  positioning: number;
+  routing: number;
+  movement: number;
+  shooting: number;
+  counter_strafe: number;
+}
+
+export interface ReviewStats {
+  rounds_played: number;
+  survival_rate: number;
+  opening_duels: number;
+  opening_wins: number;
+  early_deaths: number;
+  untraded_deaths: number;
+  total_distance_m: number;
+  walk_pct: number;
+  run_pct: number;
+  crouch_pct: number;
+  air_pct: number;
+  idle_pct: number;
+  total_shots: number;
+  precision_first_shots: number;
+  hit_rate_pct: number;
+  hs_rate_pct: number;
+  avg_shots_per_kill: number;
+  counter_strafe_good_pct: number;
+  counter_strafe_perfect_pct: number;
+  avg_first_shot_speed: number;
+  moving_fire_count: number;
+  crouch_spray_pct: number;
+  flashed_shots: number;
+  avg_settle_ms: number;
+}
+
+export interface ReviewSuggestion {
+  id: string;
+  dimension: string;
+  priority: 'high' | 'medium' | 'low' | string;
+  title: string;
+  evidence: string;
+  advice: string;
+  drill: string;
+  rounds: number[];
+}
+
+export interface ReviewSummary {
+  overall_score: number;
+  grade: string;
+  scores: ReviewDimensionScores;
+  stats: ReviewStats;
+  strengths: string[];
+  weaknesses: string[];
+  suggestions: ReviewSuggestion[];
+}
+
+export interface ReviewPositioning {
+  score: number;
+  primary_zone: string;
+  early_death: boolean;
+  untraded_death: boolean;
+  nearest_teammate_dist_m: number | null;
+  exposure_label: string;
+  first_contact_sec: number | null;
+  summary: string;
+}
+
+export interface ReviewPathPoint {
+  tick: number;
+  x: number;
+  y: number;
+  yaw: number;
+  speed: number;
+  mode: 'run' | 'walk' | 'crouch' | 'air' | 'idle' | string;
+}
+
+export interface ReviewRouteEvent {
+  tick: number;
+  x: number;
+  y: number;
+  type: 'kill' | 'death' | 'bad_strafe' | 'first_contact' | string;
+  label: string;
+  quality?: string;
+}
+
+export interface ReviewRouting {
+  score: number;
+  distance_m: number;
+  idle_sec: number;
+  backtrack_ratio: number;
+  bounds: ReplayBounds;
+  path: ReviewPathPoint[];
+  events: ReviewRouteEvent[];
+  summary: string;
+}
+
+export interface ReviewMovement {
+  score: number;
+  walk_pct: number;
+  run_pct: number;
+  crouch_pct: number;
+  air_pct: number;
+  idle_pct: number;
+  avg_speed: number;
+  max_speed: number;
+  summary: string;
+}
+
+export interface ReviewShooting {
+  score: number;
+  shots: number;
+  hits: number;
+  hit_rate_pct: number;
+  hs_kills: number;
+  bursts: number;
+  tap_burst_spray: {
+    tap: number;
+    burst: number;
+    spray: number;
+  };
+  flashed_shots: number;
+  air_shots: number;
+  summary: string;
+}
+
+export interface ReviewShotDetail {
+  tick: number;
+  time_sec: number;
+  weapon: string;
+  speed: number;
+  threshold: number;
+  rating: 'perfect' | 'good' | 'bad' | string;
+  crouched: boolean;
+  airborne: boolean;
+  settle_ms: number | null;
+  hit: boolean;
+  kill: boolean;
+}
+
+export interface ReviewCounterStrafe {
+  score: number;
+  precision_first_shots: number;
+  perfect_count: number;
+  good_count: number;
+  bad_count: number;
+  good_pct: number;
+  avg_first_shot_speed: number;
+  avg_settle_ms: number;
+  crouch_shot_count: number;
+  shots_detail: ReviewShotDetail[];
+  summary: string;
+}
+
+export interface ReviewRound {
+  round_num: number;
+  side: string;
+  winner: string;
+  survived: boolean;
+  start_tick: number;
+  freeze_end_tick: number;
+  end_tick: number;
+  death_tick: number | null;
+  alive_sec: number;
+  kills: number;
+  damage: number;
+  round_score: number;
+  positioning: ReviewPositioning;
+  routing: ReviewRouting;
+  movement: ReviewMovement;
+  shooting: ReviewShooting;
+  counter_strafe: ReviewCounterStrafe;
+  issues: string[];
+  suggestions: string[];
+}
+
+export interface MatchReviewResponse {
+  demo_id: number;
+  demo_filename: string;
+  demo_path: string;
+  map_name: string;
+  tickrate: number;
+  players: ReviewPlayerOption[];
+  selected_player: ReviewSelectedPlayer;
+  summary: ReviewSummary;
+  rounds: ReviewRound[];
+}
+
+export interface ReviewTarget {
+  demoId: number;
+  steamid?: string;
 }

@@ -252,3 +252,215 @@ class DemoDetailResponse(BaseModel):
     players: List[PlayerStats] = Field(default_factory=list)
     rounds: List[RoundInfo] = Field(default_factory=list)
     highlights: List[HighlightClip] = Field(default_factory=list)
+
+
+# ------------------------------------------------------------------
+# Match Review & Coaching Models
+# ------------------------------------------------------------------
+
+class ReviewPlayerOption(BaseModel):
+    steamid: str = ""
+    name: str
+    team: str = ""
+    kills: int = 0
+    deaths: int = 0
+
+
+class ReviewSelectedPlayer(BaseModel):
+    steamid: str = ""
+    name: str
+    team: str = ""
+
+
+class ReviewDimensionScores(BaseModel):
+    positioning: int = 0
+    routing: int = 0
+    movement: int = 0
+    shooting: int = 0
+    counter_strafe: int = 0
+
+
+class ReviewSummaryStats(BaseModel):
+    rounds_played: int = 0
+    survival_rate: float = 0.0
+    opening_duels: int = 0
+    opening_wins: int = 0
+    early_deaths: int = 0
+    untraded_deaths: int = 0
+    total_distance_m: float = 0.0
+    walk_pct: float = 0.0
+    run_pct: float = 0.0
+    crouch_pct: float = 0.0
+    air_pct: float = 0.0
+    idle_pct: float = 0.0
+    total_shots: int = 0
+    precision_first_shots: int = 0
+    hit_rate_pct: float = 0.0
+    hs_rate_pct: float = 0.0
+    avg_shots_per_kill: float = 0.0
+    counter_strafe_good_pct: float = 0.0
+    counter_strafe_perfect_pct: float = 0.0
+    avg_first_shot_speed: float = 0.0
+    moving_fire_count: int = 0
+    crouch_spray_pct: float = 0.0
+    flashed_shots: int = 0
+    avg_settle_ms: float = 0.0
+
+
+class ReviewSuggestion(BaseModel):
+    id: str
+    dimension: str
+    priority: str = "medium"  # high | medium | low
+    title: str
+    evidence: str
+    advice: str
+    drill: str
+    rounds: List[int] = Field(default_factory=list)
+
+
+class ReviewSummary(BaseModel):
+    overall_score: int = 0
+    grade: str = "B"
+    scores: ReviewDimensionScores
+    stats: ReviewSummaryStats
+    strengths: List[str] = Field(default_factory=list)
+    weaknesses: List[str] = Field(default_factory=list)
+    suggestions: List[ReviewSuggestion] = Field(default_factory=list)
+
+
+class ReviewRoutePoint(BaseModel):
+    tick: int
+    x: float
+    y: float
+    yaw: float = 0.0
+    speed: float = 0.0
+    mode: str = "run"
+
+
+class ReviewRouteEvent(BaseModel):
+    tick: int
+    x: float
+    y: float
+    type: str  # kill | death | bad_strafe | first_contact
+    label: str
+    quality: str = "info"
+
+
+class ReviewRoundPositioning(BaseModel):
+    score: int = 0
+    primary_zone: str = ""
+    early_death: bool = False
+    untraded_death: bool = False
+    nearest_teammate_dist_m: Optional[float] = None
+    exposure_label: str = ""
+    first_contact_sec: Optional[float] = None
+    summary: str = ""
+
+
+class ReviewRoundRouting(BaseModel):
+    score: int = 0
+    distance_m: float = 0.0
+    idle_sec: float = 0.0
+    backtrack_ratio: float = 0.0
+    bounds: ReplayBounds
+    path: List[ReviewRoutePoint] = Field(default_factory=list)
+    events: List[ReviewRouteEvent] = Field(default_factory=list)
+    summary: str = ""
+
+
+class ReviewRoundMovement(BaseModel):
+    score: int = 0
+    walk_pct: float = 0.0
+    run_pct: float = 0.0
+    crouch_pct: float = 0.0
+    air_pct: float = 0.0
+    idle_pct: float = 0.0
+    avg_speed: float = 0.0
+    max_speed: float = 0.0
+    summary: str = ""
+
+
+class ReviewTapBurstSpray(BaseModel):
+    tap: int = 0
+    burst: int = 0
+    spray: int = 0
+
+
+class ReviewRoundShooting(BaseModel):
+    score: int = 0
+    shots: int = 0
+    hits: int = 0
+    hit_rate_pct: float = 0.0
+    hs_kills: int = 0
+    bursts: int = 0
+    tap_burst_spray: ReviewTapBurstSpray
+    flashed_shots: int = 0
+    air_shots: int = 0
+    summary: str = ""
+
+
+class ReviewShotDetail(BaseModel):
+    tick: int
+    time_sec: float = 0.0
+    weapon: str = ""
+    speed: float = 0.0
+    threshold: float = 75.0
+    rating: str = "good"  # perfect | good | bad
+    crouched: bool = False
+    airborne: bool = False
+    settle_ms: Optional[float] = None
+    hit: bool = False
+    kill: bool = False
+
+
+class ReviewRoundCounterStrafe(BaseModel):
+    score: int = 0
+    precision_first_shots: int = 0
+    perfect_count: int = 0
+    good_count: int = 0
+    bad_count: int = 0
+    good_pct: float = 100.0
+    avg_first_shot_speed: float = 0.0
+    avg_settle_ms: float = 0.0
+    crouch_shot_count: int = 0
+    shots_detail: List[ReviewShotDetail] = Field(default_factory=list)
+    summary: str = ""
+
+
+class ReviewRoundDetail(BaseModel):
+    round_num: int
+    side: str = ""
+    winner: str = ""
+    survived: bool = True
+    start_tick: int = 0
+    freeze_end_tick: int = 0
+    end_tick: int = 0
+    death_tick: Optional[int] = None
+    alive_sec: float = 0.0
+    kills: int = 0
+    damage: int = 0
+    round_score: int = 0
+    positioning: ReviewRoundPositioning
+    routing: ReviewRoundRouting
+    movement: ReviewRoundMovement
+    shooting: ReviewRoundShooting
+    counter_strafe: ReviewRoundCounterStrafe
+    issues: List[str] = Field(default_factory=list)
+    suggestions: List[str] = Field(default_factory=list)
+
+
+class MatchReviewResponse(BaseModel):
+    demo_id: int
+    demo_filename: str
+    demo_path: str
+    map_name: str = ""
+    tickrate: int = 64
+    players: List[ReviewPlayerOption] = Field(default_factory=list)
+    selected_player: ReviewSelectedPlayer
+    summary: ReviewSummary
+    rounds: List[ReviewRoundDetail] = Field(default_factory=list)
+
+
+class ExportReviewRequest(BaseModel):
+    steamid: Optional[str] = None
+

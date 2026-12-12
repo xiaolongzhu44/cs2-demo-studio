@@ -156,6 +156,17 @@ class StudioDB:
                 );
 
                 CREATE INDEX IF NOT EXISTS idx_clips_order ON clips(order_index ASC);
+
+                CREATE TABLE IF NOT EXISTS review_cache (
+                    demo_id INTEGER NOT NULL,
+                    steamid TEXT NOT NULL,
+                    file_mtime REAL NOT NULL,
+                    file_size INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL DEFAULT 0,
+                    PRIMARY KEY (demo_id, steamid),
+                    FOREIGN KEY (demo_id) REFERENCES demos(id) ON DELETE CASCADE
+                );
                 """
             )
 
@@ -302,6 +313,7 @@ class StudioDB:
 
                 if changed:
                     conn.execute("DELETE FROM highlights WHERE demo_id = ?", (demo_id,))
+                    conn.execute("DELETE FROM review_cache WHERE demo_id = ?", (demo_id,))
                     conn.execute(
                         """
                         UPDATE demos SET
@@ -811,3 +823,64 @@ class StudioDB:
             for idx, cid in enumerate(ordered):
                 conn.execute("UPDATE clips SET order_index = ? WHERE clip_id = ?", (idx, cid))
         return self.list_clips()
+
+    # --- Match Review Cache ---
+
+    def get_review_cache(
+        self,
+        demo_id: Union[int, str],
+        steamid: str,
+        file_mtime: float,
+        file_size: int,
+    ) -> Optional[Dict[str, Any]]:
+        did = _to_int_id(demo_id)
+        if did is None:
+            return None
+        key_sid = str(steamid or "").strip()
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT file_mtime, file_size, payload_json
+                FROM review_cache
+                WHERE demo_id = ? AND steamid = ?
+                """,
+                (did, key_sid),
+            ).fetchone()
+            if not row:
+                return None
+            if (
+                abs(float(row["file_mtime"]) - float(file_mtime)) > 1e-3
+                or int(row["file_size"]) != int(file_size)
+            ):
+                return None
+            try:
+                return json.loads(row["payload_json"])
+            except Exception:
+                return None
+
+    def save_review_cache(
+        self,
+        demo_id: Union[int, str],
+        steamid: str,
+        file_mtime: float,
+        file_size: int,
+        payload: Dict[str, Any],
+    ) -> None:
+        did = _to_int_id(demo_id)
+        if did is None:
+            return
+        key_sid = str(steamid or "").strip()
+        blob = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO review_cache (demo_id, steamid, file_mtime, file_size, payload_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(demo_id, steamid) DO UPDATE SET
+                    file_mtime = excluded.file_mtime,
+                    file_size = excluded.file_size,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (did, key_sid, float(file_mtime), int(file_size), blob, time.time()),
+            )

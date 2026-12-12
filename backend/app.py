@@ -25,6 +25,7 @@ from backend.models import (
     CreateClipRequest,
     ExportCfgRequest,
     ExportEdlRequest,
+    ExportReviewRequest,
     LaunchCs2Request,
     OpenFolderRequest,
     ReorderClipsRequest,
@@ -37,6 +38,7 @@ from backend.parser import (
     extract_replay_frames,
     parse_demo_file,
 )
+from backend.review import analyze_match_review, export_review_markdown
 from backend.scanner import ScanManager, get_suggested_paths, list_drives
 
 # Optional hook registered by main.py when running inside pywebview desktop window
@@ -291,6 +293,99 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(exc))
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"提取 2D 战术回放失败：{exc}")
+
+    # ------------------------------------------------------------------
+    # Match Review & Coaching Analysis (比赛复盘)
+    # ------------------------------------------------------------------
+
+    def _compute_or_load_review(
+        demo_id: int,
+        steamid: Optional[str] = None,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        demo = db.get_demo(demo_id)
+        if demo is None:
+            raise HTTPException(status_code=404, detail="未找到该 Demo 记录")
+
+        demo_path = demo["path"]
+        try:
+            st = os.stat(demo_path)
+            file_mtime = float(st.st_mtime)
+            file_size = int(st.st_size)
+        except OSError:
+            raise HTTPException(status_code=400, detail=f"Demo 文件不存在或无法访问：{demo_path}")
+
+        # Auto-parse demo first if not yet parsed or cache stale
+        if not db.is_cache_valid(demo_id):
+            try:
+                parsed = parse_demo_file(demo_id=demo_id, demo_path=demo_path)
+            except DemoParseError as exc:
+                db.save_parse_error(demo_id, str(exc))
+                raise HTTPException(status_code=400, detail=str(exc))
+            except Exception as exc:
+                err = f"解析 Demo 失败：{exc}"
+                db.save_parse_error(demo_id, err)
+                raise HTTPException(status_code=500, detail=err)
+
+            demo = db.save_parsed_demo(
+                demo_id=demo_id,
+                summary_updates=parsed["summary"],
+                players=parsed["players"],
+                rounds=parsed["rounds"],
+                highlights=parsed["highlights"],
+                file_mtime=file_mtime,
+                file_size=file_size,
+            )
+
+        state = db.get_demo_cache_state(demo_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail="未找到该 Demo 解析数据")
+
+        # Resolve effective steamid key for cache lookup
+        req_sid = (steamid or "").strip()
+        players = state.get("players") or []
+        effective_sid = req_sid
+        if not effective_sid and players:
+            cname = str(state["demo"].get("client_name") or "").strip().lower()
+            matched = next((p for p in players if str(p.get("name") or "").strip().lower() == cname), None)
+            if matched is None:
+                matched = max(players, key=lambda p: (int(p.get("kills", 0)), -int(p.get("deaths", 0))))
+            effective_sid = str(matched.get("steamid") or matched.get("name") or "")
+
+        if not force and effective_sid:
+            cached = db.get_review_cache(demo_id, effective_sid, file_mtime, file_size)
+            if cached is not None:
+                return cached
+
+        try:
+            review = analyze_match_review(
+                demo_path=demo_path,
+                demo_record=state["demo"],
+                parsed_detail=state,
+                steamid=req_sid or None,
+            )
+        except DemoParseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"生成比赛复盘失败：{exc}")
+
+        cache_sid = str(review.get("selected_player", {}).get("steamid") or effective_sid)
+        if cache_sid:
+            db.save_review_cache(demo_id, cache_sid, file_mtime, file_size, review)
+        return review
+
+    @app.get("/api/demos/{demo_id}/review")
+    def api_demo_review(
+        demo_id: int,
+        steamid: Optional[str] = Query(default=None),
+        force: bool = Query(default=False),
+    ) -> Dict[str, Any]:
+        return _compute_or_load_review(demo_id=demo_id, steamid=steamid, force=force)
+
+    @app.post("/api/demos/{demo_id}/review/export")
+    def api_export_review(demo_id: int, req: ExportReviewRequest) -> Dict[str, Any]:
+        review = _compute_or_load_review(demo_id=demo_id, steamid=req.steamid, force=False)
+        return export_review_markdown(review)
 
     # ------------------------------------------------------------------
     # Fragmovie Clip Queue

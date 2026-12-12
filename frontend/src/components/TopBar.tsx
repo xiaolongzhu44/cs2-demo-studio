@@ -40,6 +40,10 @@ const TAB_META: Record<NavTab, { title: string; desc: string }> = {
     title: '2D 战术回放预览器',
     desc: '交互式战术雷达回放，实时同步击杀播报，精调前摇/后摇后一键入库',
   },
+  review: {
+    title: '比赛复盘 · 教练诊断工作台',
+    desc: '逐回合深度剖析选位、行走路线、静步/奔跑方式、开枪与急停质量，输出针对性训练处方',
+  },
   clips: {
     title: '集锦清单 & 导出工作台',
     desc: '编排视频集锦片段顺序，一键导出 CS2 录制 .cfg / HLAE 脚本与剪辑时间轴',

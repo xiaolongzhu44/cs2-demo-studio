@@ -7,6 +7,7 @@ import type {
   NavTab,
   QueuedClip,
   RadarTarget,
+  ReviewTarget,
   ScanStartPayload,
   ScanStatus,
   ToastItem,
@@ -19,6 +20,7 @@ import { ScannerView } from './views/ScannerView';
 import { DemoLibraryView } from './views/DemoLibraryView';
 import { HighlightsHubView } from './views/HighlightsHubView';
 import { RadarPreviewView } from './views/RadarPreviewView';
+import { MatchReviewView } from './views/MatchReviewView';
 import { ClipQueueView } from './views/ClipQueueView';
 
 export const App: React.FC = () => {
@@ -35,6 +37,7 @@ export const App: React.FC = () => {
   const pollTimerRef = useRef<number | null>(null);
 
   const [radarTarget, setRadarTarget] = useState<RadarTarget | null>(null);
+  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
   const [initialPlayerFilter, setInitialPlayerFilter] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -217,6 +220,11 @@ export const App: React.FC = () => {
     setActiveTab('radar');
   };
 
+  const handleOpenReview = (target: ReviewTarget) => {
+    setReviewTarget(target);
+    setActiveTab('review');
+  };
+
   const handleFilterPlayerHighlights = (playerName: string) => {
     setInitialPlayerFilter(playerName);
     setActiveTab('highlights');
@@ -283,6 +291,7 @@ export const App: React.FC = () => {
               onRefresh={refreshAll}
               onGoToScanner={() => setActiveTab('scanner')}
               onOpenRadar={handleOpenRadar}
+              onOpenReview={handleOpenReview}
               onAddClip={handleAddHighlightToQueue}
               onFilterPlayerHighlights={handleFilterPlayerHighlights}
               onToast={pushToast}
@@ -310,6 +319,17 @@ export const App: React.FC = () => {
               queuedHighlightIds={queuedHighlightIds}
               onSelectTarget={setRadarTarget}
               onSaveClipToQueue={handleSaveCustomClipToQueue}
+              onToast={pushToast}
+            />
+          )}
+
+          {activeTab === 'review' && (
+            <MatchReviewView
+              demos={demos}
+              target={reviewTarget}
+              onSelectTarget={setReviewTarget}
+              onOpenRadar={handleOpenRadar}
+              onGoToLibrary={() => setActiveTab('library')}
               onToast={pushToast}
             />
           )}

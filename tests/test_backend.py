@@ -919,3 +919,225 @@ def test_real_cs2_demo_scan_parse_highlights_and_2d_replay(client: TestClient):
     assert len(rdata["frames"]) >= 1
     assert "bounds" in rdata and rdata["bounds"]["max_x"] > rdata["bounds"]["min_x"]
 
+
+# ---------------------------------------------------------------------------
+# 7. Match Review & Coaching Analysis Tests (Unit + Cache + Real Demo API)
+# ---------------------------------------------------------------------------
+
+
+def test_review_unit_helpers():
+    from backend.review import (
+        classify_counter_strafe,
+        classify_movement_mode,
+        compute_routing_metrics,
+        generate_coaching_feedback,
+        segment_bursts,
+    )
+
+    # 1. Movement mode classification
+    assert classify_movement_mode(220.0, is_airborne=True) == "air"
+    assert classify_movement_mode(80.0, duck_amount=0.8) == "crouch"
+    assert classify_movement_mode(5.0) == "idle"
+    assert classify_movement_mode(115.0, is_walking=True) == "walk"
+    assert classify_movement_mode(215.0, is_walking=False) == "run"
+
+    # 2. Counter-strafe classification (weapon-specific thresholds)
+    rating, thresh = classify_counter_strafe("AK-47", speed=18.0)
+    assert rating == "perfect" and thresh == 73.1
+    rating, _ = classify_counter_strafe("AK-47", speed=62.0)
+    assert rating == "good"
+    rating, _ = classify_counter_strafe("AK-47", speed=145.0)
+    assert rating == "bad"
+    rating, _ = classify_counter_strafe("AK-47", speed=70.0, crouched=True)
+    assert rating == "perfect"
+    rating, _ = classify_counter_strafe("AK-47", speed=10.0, airborne=True)
+    assert rating == "bad"
+    rating, awp_thresh = classify_counter_strafe("AWP", speed=70.0)
+    assert rating == "bad" and awp_thresh == 68.0
+
+    # 3. Burst segmentation (0.35s gap + weapon switch split)
+    shots = [
+        {"tick": 100, "weapon": "AK-47"},  # tap (1)
+        {"tick": 200, "weapon": "AK-47"},  # burst (3)
+        {"tick": 206, "weapon": "AK-47"},
+        {"tick": 212, "weapon": "AK-47"},
+        {"tick": 218, "weapon": "USP-S"},  # weapon switch -> new burst (1)
+        {"tick": 400, "weapon": "AK-47"},  # spray (5)
+        {"tick": 406, "weapon": "AK-47"},
+        {"tick": 412, "weapon": "AK-47"},
+        {"tick": 418, "weapon": "AK-47"},
+        {"tick": 424, "weapon": "AK-47"},
+    ]
+    bursts = segment_bursts(shots, tickrate=64, gap_sec=0.35)
+    assert [len(b) for b in bursts] == [1, 3, 1, 5]
+
+    # 4. Routing metrics (distance, idle time, sharp reversal backtrack, teleport skip)
+    path = [
+        {"tick": 0, "x": 0.0, "y": 0.0, "speed": 200.0, "mode": "run"},
+        {"tick": 16, "x": 100.0, "y": 0.0, "speed": 200.0, "mode": "run"},
+        {"tick": 32, "x": 20.0, "y": 0.0, "speed": 200.0, "mode": "run"},  # reversal
+        {"tick": 64, "x": 20.0, "y": 0.0, "speed": 0.0, "mode": "idle"},   # 0.5s idle
+        {"tick": 80, "x": 5000.0, "y": 5000.0, "speed": 0.0, "mode": "run"},  # teleport ignored
+    ]
+    rm = compute_routing_metrics(path, tickrate=64)
+    assert rm["distance_m"] > 4.0 and rm["distance_m"] < 6.0  # ~180 units * 0.0254 = 4.57m
+    assert rm["idle_sec"] == 0.5
+    assert rm["backtrack_ratio"] > 0.0
+
+    # 5. Coaching feedback generation
+    scores = {"positioning": 62, "routing": 78, "movement": 70, "shooting": 82, "counter_strafe": 42}
+    stats = {
+        "rounds_played": 15,
+        "survival_rate": 33.3,
+        "opening_duels": 5,
+        "opening_wins": 2,
+        "early_deaths": 5,
+        "untraded_deaths": 6,
+        "total_distance_m": 2100.0,
+        "walk_pct": 12.0,
+        "run_pct": 68.0,
+        "crouch_pct": 10.0,
+        "air_pct": 2.0,
+        "idle_pct": 8.0,
+        "total_shots": 180,
+        "precision_first_shots": 28,
+        "hit_rate_pct": 26.5,
+        "hs_rate_pct": 52.0,
+        "avg_shots_per_kill": 10.5,
+        "counter_strafe_good_pct": 42.9,
+        "counter_strafe_perfect_pct": 21.4,
+        "avg_first_shot_speed": 112.5,
+        "moving_fire_count": 16,
+        "crouch_spray_pct": 15.0,
+        "flashed_shots": 9,
+        "avg_settle_ms": 145.0,
+    }
+    round_reviews = [
+        {
+            "round_num": 3,
+            "survived": False,
+            "positioning": {"early_death": True, "untraded_death": True, "nearest_teammate_dist_m": 22.0},
+            "routing": {"backtrack_ratio": 0.1, "idle_sec": 3.0},
+            "movement": {"walk_pct": 10.0, "run_pct": 75.0, "crouch_pct": 5.0, "air_pct": 2.0, "idle_pct": 8.0},
+            "shooting": {"flashed_shots": 3, "air_shots": 0, "shots": 14, "hit_rate_pct": 21.4},
+            "counter_strafe": {"bad_count": 3, "precision_first_shots": 4, "good_pct": 25.0, "crouch_shot_count": 0},
+        },
+        {
+            "round_num": 7,
+            "survived": False,
+            "positioning": {"early_death": True, "untraded_death": False, "nearest_teammate_dist_m": 18.0},
+            "routing": {"backtrack_ratio": 0.35, "idle_sec": 4.0},
+            "movement": {"walk_pct": 8.0, "run_pct": 78.0, "crouch_pct": 6.0, "air_pct": 1.0, "idle_pct": 7.0},
+            "shooting": {"flashed_shots": 0, "air_shots": 0, "shots": 10, "hit_rate_pct": 30.0},
+            "counter_strafe": {"bad_count": 2, "precision_first_shots": 3, "good_pct": 33.3, "crouch_shot_count": 1},
+        },
+    ]
+    strengths, weaknesses, suggestions = generate_coaching_feedback(scores, stats, round_reviews)
+    assert len(weaknesses) >= 1
+    assert len(suggestions) >= 2
+    assert any(s["dimension"] == "counter_strafe" and 3 in s["rounds"] for s in suggestions)
+    assert all(s["priority"] in ("high", "medium", "low") and s["advice"] and s["drill"] for s in suggestions)
+
+
+def test_review_sqlite_cache_and_invalidation(tmp_path: Path):
+    from backend.db import StudioDB
+
+    db = StudioDB(db_path=tmp_path / "review_cache.db")
+    demo_file = tmp_path / "m.dem"
+    demo_file.write_bytes(build_synthetic_source2_demo(map_name="de_mirage"))
+    st = os.stat(demo_file)
+
+    demo = db.upsert_scanned_demo(
+        {
+            "path": str(demo_file),
+            "filename": demo_file.name,
+            "ext": ".dem",
+            "size_bytes": st.st_size,
+            "mtime": st.st_mtime,
+            "engine": "source2",
+            "map_name": "de_mirage",
+        }
+    )
+    did = demo["id"]
+    payload = {"demo_id": did, "selected_player": {"steamid": "76561198000000001", "name": "donk", "team": "CT"}}
+
+    assert db.get_review_cache(did, "76561198000000001", st.st_mtime, st.st_size) is None
+    db.save_review_cache(did, "76561198000000001", st.st_mtime, st.st_size, payload)
+    cached = db.get_review_cache(did, "76561198000000001", st.st_mtime, st.st_size)
+    assert cached == payload
+
+    # Invalidation on mtime or size change
+    assert db.get_review_cache(did, "76561198000000001", st.st_mtime + 5.0, st.st_size) is None
+    assert db.get_review_cache(did, "76561198000000001", st.st_mtime, st.st_size + 16) is None
+
+    # Cascade delete when demo is removed
+    assert db.delete_demo(did) is True
+    assert db.get_review_cache(did, "76561198000000001", st.st_mtime, st.st_size) is None
+
+
+@pytest.mark.skipif(
+    not REAL_DEMO_CANDIDATE.is_file(),
+    reason="Local real CS2 demo fixture not present",
+)
+def test_real_cs2_demo_match_review_and_export_api(client: TestClient):
+    from backend.models import MatchReviewResponse
+
+    job_id = client.post(
+        "/api/scan/start",
+        json={"paths": [str(REAL_DEMO_CANDIDATE)], "extensions": [".dem", ".demo"]},
+    ).json()["job_id"]
+    for _ in range(100):
+        if client.get(f"/api/scan/status/{job_id}").json()["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    demo_id = client.get("/api/demos").json()["demos"][0]["id"]
+
+    # 1. Cold review (also auto-parses demo!)
+    r1 = client.get(f"/api/demos/{demo_id}/review")
+    assert r1.status_code == 200, r1.text
+    data = r1.json()
+
+    # Validate strict Pydantic contract & zero NaN/Infinity JSON
+    validated = MatchReviewResponse.model_validate(data)
+    json.dumps(data, allow_nan=False)
+
+    assert validated.demo_id == demo_id
+    assert validated.map_name == "de_ancient"
+    assert len(validated.players) >= 2
+    assert len(validated.rounds) >= 10
+    assert 0 <= validated.summary.overall_score <= 100
+    assert validated.summary.grade in ("S", "A+", "A", "B+", "B", "C+", "C", "D")
+    assert len(validated.summary.suggestions) >= 1
+
+    # Check per-round movement percentages, routing path, and counter-strafe details
+    first_round = validated.rounds[0]
+    mv = first_round.movement
+    total_pct = mv.walk_pct + mv.run_pct + mv.crouch_pct + mv.air_pct + mv.idle_pct
+    assert 98.0 <= total_pct <= 102.0
+    assert len(first_round.routing.path) >= 5
+    assert first_round.routing.bounds.max_x > first_round.routing.bounds.min_x
+
+    # 2. Cached review hit should return identical payload quickly
+    r2 = client.get(f"/api/demos/{demo_id}/review", params={"steamid": validated.selected_player.steamid})
+    assert r2.status_code == 200
+    assert r2.json()["summary"]["overall_score"] == validated.summary.overall_score
+
+    # 3. Switching player works
+    other_player = next(p for p in validated.players if p.steamid != validated.selected_player.steamid)
+    r3 = client.get(f"/api/demos/{demo_id}/review", params={"steamid": other_player.steamid})
+    assert r3.status_code == 200
+    assert r3.json()["selected_player"]["steamid"] == other_player.steamid
+
+    # 4. Markdown coaching report export
+    exp = client.post(
+        f"/api/demos/{demo_id}/review/export",
+        json={"steamid": validated.selected_player.steamid},
+    )
+    assert exp.status_code == 200, exp.text
+    edata = exp.json()
+    assert edata["filename"].endswith(".md")
+    assert validated.selected_player.name in edata["content"]
+    assert "复盘" in edata["content"] or "急停" in edata["content"]
+
+
