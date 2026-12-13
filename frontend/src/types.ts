@@ -1,4 +1,4 @@
-export type NavTab = 'scanner' | 'library' | 'highlights' | 'radar' | 'review' | 'clips';
+export type NavTab = 'scanner' | 'library' | 'highlights' | 'radar' | 'review' | 'tside' | 'clips';
 
 export interface HealthResponse {
   ok: boolean;
@@ -442,4 +442,171 @@ export interface MatchReviewResponse {
 export interface ReviewTarget {
   demoId: number;
   steamid?: string;
+}
+
+// ------------------------------------------------------------------
+// T-Side Role & Lurker / Tumor Analysis (T 侧自由人分析)
+// ------------------------------------------------------------------
+
+export type TSideRoleKey = 'entry' | 'trade' | 'support' | 'lurker' | 'flex';
+
+export type TSideVerdictLevel =
+  | 'pack_player'
+  | 'elite_lurker'
+  | 'solid_lurker'
+  | 'disconnected'
+  | 'tumor';
+
+export interface TSideTumorAlert {
+  steamid: string;
+  name: string;
+  half: number;
+  tumor_index: number;
+  verdict: string;
+  reason: string;
+}
+
+export interface TSideTeamSummary {
+  primary_lurkers: string[];
+  lurk_rounds_total: number;
+  lurk_team_win_rate: number;
+  non_lurk_team_win_rate: number;
+  tumor_alert_players: TSideTumorAlert[];
+  headline: string;
+  team_suggestions: string[];
+}
+
+export interface TSideRoleCounts {
+  entry: number;
+  trade: number;
+  support: number;
+  lurker: number;
+  flex: number;
+}
+
+export interface TSidePlayerMetrics {
+  ct_pinned_avg: number;
+  flank_cutoff_kills: number;
+  impact_kills: number;
+  exit_garbage_kills: number;
+  solo_early_deaths: number;
+  pack_wiped_still_far_count: number;
+  avg_sync_lag_sec: number | null;
+  pack_first_contact_help_pct: number;
+  late_clutch_attempts: number;
+  late_clutch_wins: number;
+  utility_for_pack: number;
+}
+
+export interface TSidePlayerSummary {
+  steamid: string;
+  name: string;
+  half: number;
+  half_label: string;
+  t_rounds: number;
+  primary_role: TSideRoleKey | string;
+  primary_role_label: string;
+  role_counts: TSideRoleCounts;
+  lurk_rounds: number;
+  lurk_rate_pct: number;
+  avg_dist_to_pack_m: number;
+  solo_time_pct: number;
+  lurk_round_win_rate: number;
+  non_lurk_round_win_rate: number;
+  win_rate_delta: number;
+  pack_impact_score: number;
+  win_impact_score: number;
+  lurk_value_score: number;
+  tumor_index: number;
+  verdict_level: TSideVerdictLevel | string;
+  verdict_label: string;
+  metrics: TSidePlayerMetrics;
+  pack_effect_summary: string;
+  win_effect_summary: string;
+  tumor_diagnosis: string;
+  suggestions: string[];
+  highlight_lurk_rounds: number[];
+  problem_lurk_rounds: number[];
+}
+
+export interface TSidePackCentroidPoint {
+  tick: number;
+  x: number;
+  y: number;
+}
+
+export interface TSidePlayerPathPoint {
+  tick: number;
+  x: number;
+  y: number;
+  solo: boolean;
+}
+
+export interface TSideRoundLurkDetail {
+  ct_pinned_count: number;
+  flank_kills: number;
+  impact_kills: number;
+  exit_garbage_kills: number;
+  sync_lag_sec: number | null;
+  pack_wiped_while_far: boolean;
+  solo_early_death: boolean;
+  pack_impact_score: number;
+  win_impact_score: number;
+  tumor_index: number;
+  round_tag: string;
+  pack_effect: string;
+  diagnosis: string;
+}
+
+export interface TSideRoundPlayerRole {
+  steamid: string;
+  name: string;
+  role: TSideRoleKey | string;
+  role_label: string;
+  zone: string;
+  survived: boolean;
+  kills: number;
+  deaths: number;
+  damage: number;
+  avg_dist_to_pack_m: number;
+  max_dist_to_pack_m: number;
+  solo_time_pct: number;
+  is_lurker: boolean;
+  path: TSidePlayerPathPoint[];
+  lurk_detail: TSideRoundLurkDetail | null;
+}
+
+export interface TSideRound {
+  round_num: number;
+  half: number;
+  half_label: string;
+  winner: string;
+  t_won: boolean;
+  start_tick: number;
+  freeze_end_tick: number;
+  end_tick: number;
+  pack_execute_tick: number | null;
+  pack_zone: string;
+  pack_size: number;
+  has_lurker: boolean;
+  lurker_names: string[];
+  round_verdict: string;
+  bounds: ReplayBounds;
+  pack_centroid_path: TSidePackCentroidPoint[];
+  player_roles: TSideRoundPlayerRole[];
+  round_summary: string;
+}
+
+export interface TSideAnalysisResponse {
+  demo_id: number;
+  demo_filename: string;
+  demo_path: string;
+  map_name: string;
+  tickrate: number;
+  t_rounds_count: number;
+  t_wins_count: number;
+  t_win_rate: number;
+  team_summary: TSideTeamSummary;
+  players: TSidePlayerSummary[];
+  rounds: TSideRound[];
 }

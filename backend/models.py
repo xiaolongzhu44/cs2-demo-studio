@@ -33,7 +33,7 @@ class DrivesResponse(BaseModel):
 
 class ScanStartRequest(BaseModel):
     paths: List[str] = Field(default_factory=list)
-    extensions: List[str] = Field(default_factory=lambda: [".dem", ".demo"])
+    extensions: List[str] = Field(default_factory=lambda: [".dem", ".demo", ".zip"])
     skip_system_dirs: bool = True
 
 
@@ -463,4 +463,162 @@ class MatchReviewResponse(BaseModel):
 
 class ExportReviewRequest(BaseModel):
     steamid: Optional[str] = None
+
+
+# ------------------------------------------------------------------
+# T-Side Offensive Role & Lurker / Tumor Analysis Models
+# ------------------------------------------------------------------
+
+class TSideTumorAlert(BaseModel):
+    steamid: str = ""
+    name: str
+    half: int = 1
+    tumor_index: int = 0
+    verdict: str = ""
+    reason: str = ""
+
+
+class TSideTeamSummary(BaseModel):
+    primary_lurkers: List[str] = Field(default_factory=list)
+    lurk_rounds_total: int = 0
+    lurk_team_win_rate: Optional[float] = None
+    non_lurk_team_win_rate: Optional[float] = None
+    tumor_alert_players: List[TSideTumorAlert] = Field(default_factory=list)
+    headline: str = ""
+    team_suggestions: List[str] = Field(default_factory=list)
+
+
+class TSideRoleCounts(BaseModel):
+    entry: int = 0
+    trade: int = 0
+    support: int = 0
+    lurker: int = 0
+    flex: int = 0
+
+
+class TSidePlayerMetrics(BaseModel):
+    ct_pinned_avg: float = 0.0
+    flank_cutoff_kills: int = 0
+    impact_kills: int = 0
+    exit_garbage_kills: int = 0
+    solo_early_deaths: int = 0
+    pack_wiped_still_far_count: int = 0
+    avg_sync_lag_sec: Optional[float] = None
+    pack_first_contact_help_pct: float = 100.0
+    late_clutch_attempts: int = 0
+    late_clutch_wins: int = 0
+    utility_for_pack: int = 0
+
+
+class TSidePlayerSummary(BaseModel):
+    steamid: str = ""
+    name: str
+    half: int = 1
+    half_label: str = "上半场 T"
+    t_rounds: int = 0
+    primary_role: str = "flex"
+    primary_role_label: str = "默认机动"
+    role_counts: TSideRoleCounts
+    lurk_rounds: int = 0
+    lurk_rate_pct: float = 0.0
+    avg_dist_to_pack_m: float = 0.0
+    solo_time_pct: float = 0.0
+    lurk_round_win_rate: Optional[float] = None
+    non_lurk_round_win_rate: Optional[float] = None
+    win_rate_delta: Optional[float] = None
+    pack_impact_score: int = 0
+    win_impact_score: int = 0
+    lurk_value_score: int = 0
+    tumor_index: int = 0
+    verdict_level: str = "pack_player"
+    verdict_label: str = "主力大部队"
+    metrics: TSidePlayerMetrics
+    pack_effect_summary: str = ""
+    win_effect_summary: str = ""
+    tumor_diagnosis: str = ""
+    suggestions: List[str] = Field(default_factory=list)
+    highlight_lurk_rounds: List[int] = Field(default_factory=list)
+    problem_lurk_rounds: List[int] = Field(default_factory=list)
+
+
+class TSideCentroidPoint(BaseModel):
+    tick: int
+    x: float
+    y: float
+
+
+class TSidePlayerPathPoint(BaseModel):
+    tick: int
+    x: float
+    y: float
+    solo: bool = False
+
+
+class TSideRoundLurkDetail(BaseModel):
+    ct_pinned_count: int = 0
+    flank_kills: int = 0
+    impact_kills: int = 0
+    exit_garbage_kills: int = 0
+    sync_lag_sec: Optional[float] = None
+    pack_wiped_while_far: bool = False
+    solo_early_death: bool = False
+    pack_impact_score: int = 0
+    win_impact_score: int = 0
+    tumor_index: int = 0
+    round_tag: str = ""
+    pack_effect: str = ""
+    diagnosis: str = ""
+
+
+class TSideRoundPlayerRole(BaseModel):
+    steamid: str = ""
+    name: str
+    role: str = "flex"
+    role_label: str = "默认机动"
+    zone: str = ""
+    survived: bool = True
+    kills: int = 0
+    deaths: int = 0
+    damage: int = 0
+    avg_dist_to_pack_m: float = 0.0
+    max_dist_to_pack_m: float = 0.0
+    solo_time_pct: float = 0.0
+    is_lurker: bool = False
+    path: List[TSidePlayerPathPoint] = Field(default_factory=list)
+    lurk_detail: Optional[TSideRoundLurkDetail] = None
+
+
+class TSideRoundDetail(BaseModel):
+    round_num: int
+    half: int = 1
+    half_label: str = "上半场 T"
+    winner: str = ""
+    t_won: bool = False
+    start_tick: int = 0
+    freeze_end_tick: int = 0
+    end_tick: int = 0
+    pack_execute_tick: int = 0
+    pack_zone: str = ""
+    pack_size: int = 0
+    has_lurker: bool = False
+    lurker_names: List[str] = Field(default_factory=list)
+    round_verdict: str = ""
+    bounds: ReplayBounds
+    pack_centroid_path: List[TSideCentroidPoint] = Field(default_factory=list)
+    player_roles: List[TSideRoundPlayerRole] = Field(default_factory=list)
+    round_summary: str = ""
+
+
+class TSideAnalysisResponse(BaseModel):
+    demo_id: int
+    demo_filename: str
+    demo_path: str
+    map_name: str = ""
+    tickrate: int = 64
+    t_rounds_count: int = 0
+    t_wins_count: int = 0
+    t_win_rate: float = 0.0
+    team_summary: TSideTeamSummary
+    players: List[TSidePlayerSummary] = Field(default_factory=list)
+    rounds: List[TSideRoundDetail] = Field(default_factory=list)
 

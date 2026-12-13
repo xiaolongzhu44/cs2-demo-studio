@@ -16,6 +16,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
+from backend.archive import is_archive_demo_path, peek_archive_demo_bytes
+
 try:
     import winreg
 except ImportError:  # pragma: no cover - non-Windows fallback
@@ -129,8 +131,8 @@ def _parse_cdemo_file_header_protobuf(payload: bytes) -> Dict[str, Any]:
     return fields
 
 
-def peek_demo_header(file_path: str) -> Dict[str, Any]:
-    """Ultra-fast binary header peek supporting Source 2 (PBDEMS2) and Source 1 (HL2DEMO)."""
+def peek_demo_header_bytes(head: bytes) -> Dict[str, Any]:
+    """Parse Source 2 (PBDEMS2) or Source 1 (HL2DEMO) header fields from raw leading bytes."""
     result: Dict[str, Any] = {
         "engine": "unknown",
         "map_name": "",
@@ -140,12 +142,6 @@ def peek_demo_header(file_path: str) -> Dict[str, Any]:
         "tickrate": 64,
         "total_ticks": 0,
     }
-
-    try:
-        with open(file_path, "rb") as f:
-            head = f.read(65536)
-    except OSError:
-        return result
 
     if len(head) < 8:
         return result
@@ -222,6 +218,24 @@ def peek_demo_header(file_path: str) -> Dict[str, Any]:
         return result
 
     return result
+
+
+def peek_demo_header(file_path: str) -> Dict[str, Any]:
+    """Ultra-fast binary header peek supporting raw .dem/.demo AND compressed .zip/.gz/.bz2 demos."""
+    if is_archive_demo_path(file_path):
+        peeked = peek_archive_demo_bytes(file_path, max_bytes=65536)
+        if peeked is None:
+            return peek_demo_header_bytes(b"")
+        head, _inner_name = peeked
+        return peek_demo_header_bytes(head)
+
+    try:
+        with open(file_path, "rb") as f:
+            head = f.read(65536)
+    except OSError:
+        return peek_demo_header_bytes(b"")
+
+    return peek_demo_header_bytes(head)
 
 
 # ---------------------------------------------------------------------------
@@ -381,7 +395,25 @@ def get_suggested_paths() -> List[Dict[str, Any]]:
         default_replays = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Counter-Strike Global Offensive\game\csgo\replays")
         _add("CS2 官方回放目录", default_replays)
 
+    # Third-party CS2 competitive platforms (完美世界竞技平台 Wmpvp, 5E, FACEIT)
     home = Path.home()
+    appdata = Path(os.environ.get("APPDATA") or (home / "AppData" / "Roaming"))
+    local_appdata = Path(os.environ.get("LOCALAPPDATA") or (home / "AppData" / "Local"))
+
+    wmpvp_roaming = appdata / "Wmpvp" / "demo"
+    _add("完美世界竞技平台 (Wmpvp)", wmpvp_roaming)
+    wmpvp_local = local_appdata / "Wmpvp" / "demo"
+    if wmpvp_local.exists():
+        _add("完美平台本地目录 (Wmpvp Local)", wmpvp_local)
+
+    for label, cand in (
+        ("5E 对战平台 Demo", appdata / "5EClient" / "demo"),
+        ("5E 对战平台 Demo", local_appdata / "5EClient" / "demo"),
+        ("FACEIT Demo", home / "Downloads" / "FACEIT"),
+    ):
+        if cand.exists():
+            _add(label, cand)
+
     _add("下载文件夹 (Downloads)", home / "Downloads")
     _add("桌面 (Desktop)", home / "Desktop")
     _add("文档 (Documents)", home / "Documents")
@@ -402,6 +434,9 @@ def _should_skip_dir(
     if not skip_system_dirs:
         return False
     low_name = entry_name.lower()
+    # Never skip known CS2 demo platform folders
+    if low_name in ("wmpvp", "5eclient", "5earena", "b5csgo", "faceit"):
+        return False
     if low_name in SKIP_DIR_NAMES:
         return True
     # Only match path substrings against the portion *below* the explicitly requested scan_root
@@ -422,14 +457,14 @@ def _should_skip_dir(
 
 def scan_directories_sync(
     paths: Iterable[str],
-    extensions: Iterable[str] = (".dem", ".demo"),
+    extensions: Iterable[str] = (".dem", ".demo", ".zip"),
     skip_system_dirs: bool = True,
     cancel_event: Optional[threading.Event] = None,
     on_progress: Optional[Callable[[int, int, str], None]] = None,
     on_found: Optional[Callable[[Dict[str, Any]], None]] = None,
     max_workers: int = 4,
 ) -> List[Dict[str, Any]]:
-    """Multi-threaded recursive scanner finding .dem/.demo files with fast header peek."""
+    """Multi-threaded recursive scanner finding .dem/.demo (and demo-containing .zip/.gz/.bz2) with fast header peek."""
     norm_exts: Set[str] = set()
     for ext in extensions:
         e = ext.strip().lower()
@@ -439,7 +474,7 @@ def scan_directories_sync(
             e = "." + e
         norm_exts.add(e)
     if not norm_exts:
-        norm_exts = {".dem", ".demo"}
+        norm_exts = {".dem", ".demo", ".zip"}
 
     valid_roots = [os.path.abspath(p) for p in paths if p and os.path.exists(p)]
     if not valid_roots:
@@ -464,7 +499,15 @@ def scan_directories_sync(
         except OSError:
             return
 
-        header = peek_demo_header(file_path)
+        if is_archive_demo_path(file_path):
+            peeked = peek_archive_demo_bytes(file_path, max_bytes=65536)
+            if peeked is None:
+                # Regular non-demo .zip/.gz/.bz2 archive: skip silently!
+                return
+            head, _inner_name = peeked
+            header = peek_demo_header_bytes(head)
+        else:
+            header = peek_demo_header(file_path)
         item = {
             "path": os.path.abspath(file_path),
             "filename": file_name,
@@ -615,7 +658,7 @@ class ScanManager:
         with self._lock:
             self._jobs[job_id] = job
 
-        exts = extensions if extensions else [".dem", ".demo"]
+        exts = extensions if extensions else [".dem", ".demo", ".zip"]
 
         def _worker() -> None:
             try:

@@ -21,6 +21,7 @@ import { DemoLibraryView } from './views/DemoLibraryView';
 import { HighlightsHubView } from './views/HighlightsHubView';
 import { RadarPreviewView } from './views/RadarPreviewView';
 import { MatchReviewView } from './views/MatchReviewView';
+import { TSideAnalysisView } from './views/TSideAnalysisView';
 import { ClipQueueView } from './views/ClipQueueView';
 
 export const App: React.FC = () => {
@@ -38,6 +39,7 @@ export const App: React.FC = () => {
 
   const [radarTarget, setRadarTarget] = useState<RadarTarget | null>(null);
   const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
+  const [tSideDemoId, setTSideDemoId] = useState<number | null>(null);
   const [initialPlayerFilter, setInitialPlayerFilter] = useState('');
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -225,6 +227,11 @@ export const App: React.FC = () => {
     setActiveTab('review');
   };
 
+  const handleOpenTSide = (demoId: number) => {
+    setTSideDemoId(demoId);
+    setActiveTab('tside');
+  };
+
   const handleFilterPlayerHighlights = (playerName: string) => {
     setInitialPlayerFilter(playerName);
     setActiveTab('highlights');
@@ -292,6 +299,7 @@ export const App: React.FC = () => {
               onGoToScanner={() => setActiveTab('scanner')}
               onOpenRadar={handleOpenRadar}
               onOpenReview={handleOpenReview}
+              onOpenTSide={handleOpenTSide}
               onAddClip={handleAddHighlightToQueue}
               onFilterPlayerHighlights={handleFilterPlayerHighlights}
               onToast={pushToast}
@@ -328,6 +336,17 @@ export const App: React.FC = () => {
               demos={demos}
               target={reviewTarget}
               onSelectTarget={setReviewTarget}
+              onOpenRadar={handleOpenRadar}
+              onGoToLibrary={() => setActiveTab('library')}
+              onToast={pushToast}
+            />
+          )}
+
+          {activeTab === 'tside' && (
+            <TSideAnalysisView
+              demos={demos}
+              demoId={tSideDemoId}
+              onSelectDemoId={setTSideDemoId}
               onOpenRadar={handleOpenRadar}
               onGoToLibrary={() => setActiveTab('library')}
               onToast={pushToast}

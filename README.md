@@ -1,10 +1,17 @@
 # CS2 集锦 Demo 查看器 (FragClip Studio)
 
-一款面向 Counter-Strike 2 玩家与剪辑师的本地桌面工具，帮助你从硬盘快速扫描 `.dem` / `.demo` 录像文件，基于 Source 2 `demoparser2` 自动识别多杀/残局/盲狙/穿烟等高光片段，提供**逐回合比赛复盘与教练诊断**（选位、2D 路线、移动方式、开枪质量、急停控制与改进建议），支持 2D 战术雷达实时回放预览，并一键导出 CS2 `.cfg`、HLAE、EDL、CSV、JSON 与 Markdown 复盘报告。
+一款面向 Counter-Strike 2 玩家与剪辑师的本地桌面工具，帮助你从硬盘快速扫描 `.dem` / `.demo` 及**完美世界竞技平台（Wmpvp）`.zip` 录像压缩包**，基于 Source 2 `demoparser2` 自动识别多杀/残局/盲狙/穿烟等高光片段，提供**逐回合比赛复盘与教练诊断**、**T 侧进攻角色与自由人/瘤子鉴定分析**，支持 2D 战术雷达实时回放预览，并一键导出 CS2 `.cfg`、HLAE、EDL、CSV、JSON 与 Markdown 复盘/鉴定报告。
 
 ## 核心功能
 
-- **硬盘扫描与自动发现**：支持一键探测常见 Steam / CS2 / 完美 / FACEIT 录像目录，也支持自定义目录递归扫描 `.dem` / `.demo` 文件并本地 SQLite 缓存索引。
+- **硬盘扫描与完美世界平台（Wmpvp）`.zip` 录像开箱即用 (`v1.2.0` 升级)**：
+  - 一键探测常见 Steam / CS2 / **完美世界竞技平台（`%APPDATA%\Wmpvp\demo`）** / 5E / FACEIT 录像目录，跳过系统目录时自动保留平台目录。
+  - 默认扫描 `.dem` / `.demo` / `.zip`（支持 `.gz`/`.bz2`），通过 `<1ms` ZIP 中央目录预读自动过滤非录像压缩包，并直接读取 Source 2 `PBDEMS2` 头部信息。
+  - 透明解压缓存（`%LOCALAPPDATA%\CS2DemoStudio\extracted_cache\`）无缝打通高光识别、2D 雷达回放、比赛复盘、T 侧分析、`.cfg` 导出与 CS2 `playdemo` 游戏内启动。
+- **T 侧进攻角色与自由人/瘤子鉴定工作台 (`v1.2.0` 新增)**：
+  - **逐回合空间聚类角色判定**：基于每回合 T 侧全队地图坐标空间聚类与进攻事件，自动判定每位玩家的回合角色（**突破手 / 补枪手 / 道具支援 / 自由人 / 默认机动**）。
+  - **走单牵制力与瘤子指数（0–100）**：量化走单玩家对正面大部队牵制、回防拖延、保枪率、无效残局击杀与单局胜率的影响，输出 0–100 **瘤子指数** 与**四档定性结论**。
+  - **2D 大部队 vs 自由人轨迹对比图与报告导出**：可视化同回合大部队重心与自由人走单路线及关键事件，支持一键导出 `.md` 鉴定报告。
 - **Source 2 自动高光识别**：内置 `demoparser2` 解析引擎，自动提取击杀、回合、武器与关键事件，按类型筛选多杀（3K/4K/ACE）、残局（Clutch）、狙击/穿烟/爆头等高光片段并支持自定义片段管理。
 - **比赛复盘 · 教练诊断工作台 (`v1.1.0` 新增)**：
   - **五维综合诊断与能力雷达图**：对选位站位、走位路线、移动静步、开枪质量、急停控制五个维度进行 0–100 量化评分与评级（`S`–`D`），支持任意玩家切换与本地 SQLite 缓存。
@@ -17,9 +24,9 @@
 
 ## 快速使用（下载免安装版）
 
-1. 前往本仓库的 [Releases 页面](https://github.com/xiaolongzhu44/cs2-demo-studio/releases/latest) 下载最新版 `CS2DemoStudio.exe`（当前最新：`v1.1.0`）。
+1. 前往本仓库的 [Releases 页面](https://github.com/xiaolongzhu44/cs2-demo-studio/releases/latest) 下载最新版 `CS2DemoStudio.exe`（当前最新：`v1.2.0`）。
 2. 双击运行 `CS2DemoStudio.exe`（Windows 10/11 64 位，内置 WebView2 桌面界面）。
-3. 在应用内点击扫描目录导入你的 `.dem` / `.demo` 文件，解析完成后即可浏览高光、进入**「比赛复盘」**诊断个人表现、预览 2D 雷达并导出录制脚本或 `.md` 复盘报告。
+3. 在应用内点击快捷路径（如 **完美世界竞技平台 Wmpvp**）或自定义目录扫描 `.dem` / `.demo` / `.zip` 录像，解析完成后即可浏览高光、进入**「比赛复盘」**或**「T 侧自由人/瘤子鉴定」**、预览 2D 雷达并导出录制脚本或 `.md` 分析报告。
 
 > 提示：如需仅启动本地 HTTP 服务并通过浏览器访问，可在命令行运行 `CS2DemoStudio.exe --web-only --port 18420`。
 
@@ -78,7 +85,7 @@ cd ..
 
 ```text
 cs2-demo-studio/
-├── backend/            # FastAPI 接口、demoparser2 解析、高光识别、比赛复盘分析、扫描器与导出器
+├── backend/            # FastAPI 接口、demoparser2 解析、压缩包缓存、高光识别、比赛复盘、T 侧分析、扫描器与导出器
 ├── frontend/           # React + TypeScript + Vite 前端界面
 ├── tests/              # 后端自动化测试 (pytest)
 ├── main.py             # 桌面应用入口 (pywebview + uvicorn)

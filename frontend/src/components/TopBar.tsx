@@ -26,7 +26,7 @@ interface TopBarProps {
 const TAB_META: Record<NavTab, { title: string; desc: string }> = {
   scanner: {
     title: '硬盘扫描',
-    desc: '快速检索全盘或 Steam/CS2 回放目录中的 .dem 与 .demo 录像文件',
+    desc: '快速检索全盘、Steam/CS2 回放与完美世界竞技平台目录中的 .dem / .demo / .zip 录像文件',
   },
   library: {
     title: 'Demo 库',
@@ -43,6 +43,10 @@ const TAB_META: Record<NavTab, { title: string; desc: string }> = {
   review: {
     title: '比赛复盘 · 教练诊断工作台',
     desc: '逐回合深度剖析选位、行走路线、静步/奔跑方式、开枪与急停质量，输出针对性训练处方',
+  },
+  tside: {
+    title: 'T 侧进攻角色 & 自由人 / 瘤子鉴定',
+    desc: '基于全队走位自动识别突破/补枪/支援/自由人，量化走单对正面大部队与胜率的作用，揪出脱离团队的瘤子',
   },
   clips: {
     title: '集锦清单 & 导出工作台',

@@ -39,6 +39,7 @@ from backend.parser import (
     parse_demo_file,
 )
 from backend.review import analyze_match_review, export_review_markdown
+from backend.t_side import analyze_t_side, export_t_side_markdown
 from backend.scanner import ScanManager, get_suggested_paths, list_drives
 
 # Optional hook registered by main.py when running inside pywebview desktop window
@@ -142,7 +143,7 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
             raise HTTPException(status_code=400, detail="请至少选择一个扫描目录或磁盘")
         job_id = scan_manager.start_scan(
             paths=req.paths,
-            extensions=req.extensions or [".dem", ".demo"],
+            extensions=req.extensions or [".dem", ".demo", ".zip"],
             skip_system_dirs=req.skip_system_dirs,
         )
         return {"job_id": job_id}
@@ -386,6 +387,82 @@ def create_app(db_path: Optional[str | Path] = None) -> FastAPI:
     def api_export_review(demo_id: int, req: ExportReviewRequest) -> Dict[str, Any]:
         review = _compute_or_load_review(demo_id=demo_id, steamid=req.steamid, force=False)
         return export_review_markdown(review)
+
+    # ------------------------------------------------------------------
+    # T-Side Offensive Role & Lurker / Tumor Analysis
+    # ------------------------------------------------------------------
+
+    def _compute_or_load_t_side(
+        demo_id: int,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        demo = db.get_demo(demo_id)
+        if demo is None:
+            raise HTTPException(status_code=404, detail="未找到该 Demo 记录")
+
+        demo_path = demo["path"]
+        try:
+            st = os.stat(demo_path)
+            file_mtime = float(st.st_mtime)
+            file_size = int(st.st_size)
+        except OSError:
+            raise HTTPException(status_code=400, detail=f"Demo 文件不存在或无法访问：{demo_path}")
+
+        if not db.is_cache_valid(demo_id):
+            try:
+                parsed = parse_demo_file(demo_id=demo_id, demo_path=demo_path)
+            except DemoParseError as exc:
+                db.save_parse_error(demo_id, str(exc))
+                raise HTTPException(status_code=400, detail=str(exc))
+            except Exception as exc:
+                err = f"解析 Demo 失败：{exc}"
+                db.save_parse_error(demo_id, err)
+                raise HTTPException(status_code=500, detail=err)
+
+            db.save_parsed_demo(
+                demo_id=demo_id,
+                summary_updates=parsed["summary"],
+                players=parsed["players"],
+                rounds=parsed["rounds"],
+                highlights=parsed["highlights"],
+                file_mtime=file_mtime,
+                file_size=file_size,
+            )
+
+        if not force:
+            cached = db.get_t_side_cache(demo_id, file_mtime, file_size)
+            if cached is not None:
+                return cached
+
+        state = db.get_demo_cache_state(demo_id)
+        if state is None:
+            raise HTTPException(status_code=404, detail="未找到该 Demo 解析数据")
+
+        try:
+            analysis = analyze_t_side(
+                demo_path=demo_path,
+                demo_record=state["demo"],
+                parsed_detail=state,
+            )
+        except DemoParseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"生成 T 侧进攻分析失败：{exc}")
+
+        db.save_t_side_cache(demo_id, file_mtime, file_size, analysis)
+        return analysis
+
+    @app.get("/api/demos/{demo_id}/t-side-analysis")
+    def api_demo_t_side_analysis(
+        demo_id: int,
+        force: bool = Query(default=False),
+    ) -> Dict[str, Any]:
+        return _compute_or_load_t_side(demo_id=demo_id, force=force)
+
+    @app.post("/api/demos/{demo_id}/t-side-analysis/export")
+    def api_export_t_side_analysis(demo_id: int) -> Dict[str, Any]:
+        analysis = _compute_or_load_t_side(demo_id=demo_id, force=False)
+        return export_t_side_markdown(analysis)
 
     # ------------------------------------------------------------------
     # Fragmovie Clip Queue

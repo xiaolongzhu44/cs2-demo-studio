@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from backend.archive import is_archive_demo_path, resolve_playable_demo_path
 from backend.scanner import find_steam_roots
 
 
@@ -47,8 +48,15 @@ def _safe_cfg_name(raw: str) -> str:
 
 
 def _format_demo_path_for_console(demo_path: str) -> str:
+    # CS2 console playdemo cannot directly play .zip/.gz/.bz2; resolve cached .dem if archive exists
+    resolved = demo_path or ""
+    if resolved and is_archive_demo_path(resolved) and os.path.isfile(resolved):
+        try:
+            resolved = resolve_playable_demo_path(resolved)
+        except Exception:
+            pass
     # CS2 console playdemo accepts forward slashes cleanly inside quotes
-    return (demo_path or "").replace("\\", "/")
+    return resolved.replace("\\", "/")
 
 
 def export_cfg(

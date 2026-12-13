@@ -14,6 +14,7 @@ import {
   Layers,
   StopCircle,
   ClipboardCheck,
+  Compass,
 } from 'lucide-react';
 import { api } from '../api';
 import type { DemoSummary, HighlightClip, RadarTarget, ReviewTarget } from '../types';
@@ -35,6 +36,7 @@ interface DemoLibraryViewProps {
   onGoToScanner: () => void;
   onOpenRadar: (target: RadarTarget) => void;
   onOpenReview: (target: ReviewTarget) => void;
+  onOpenTSide: (demoId: number) => void;
   onAddClip: (highlight: HighlightClip) => Promise<void>;
   onFilterPlayerHighlights: (playerName: string) => void;
   onToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, description?: string) => void;
@@ -48,6 +50,7 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
   onGoToScanner,
   onOpenRadar,
   onOpenReview,
+  onOpenTSide,
   onAddClip,
   onFilterPlayerHighlights,
   onToast,
@@ -221,6 +224,7 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
             <option value="">全部后缀</option>
             <option value=".dem">.dem</option>
             <option value=".demo">.demo</option>
+            <option value=".zip">.zip (完美/压缩包)</option>
           </select>
 
           <div className="inline-flex rounded-lg bg-[#0b0e14] border border-slate-700/80 p-0.5 text-xs">
@@ -288,7 +292,7 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
           <div>
             <h3 className="text-base font-bold text-slate-100">Demo 库目前为空</h3>
             <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-              请先前往「硬盘扫描」检索电脑中的 `.dem` 和 `.demo` CS2 录像文件，支持全盘扫描与 Steam 回放目录一键导入。
+              请先前往「硬盘扫描」检索电脑中的 `.dem`、`.demo` 与完美平台 `.zip` CS2 录像文件，支持全盘扫描与快捷目录一键导入。
             </p>
           </div>
           <button
@@ -323,6 +327,10 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
                   const mapMeta = getMapMeta(demo.map_name);
                   const isParsing = parsingIds.has(demo.id);
                   const isSource2 = (demo.engine || '').toLowerCase().includes('2') || (demo.engine || '').toLowerCase().includes('cs2');
+                  const isZipArchive = ['.zip', '.gz', '.bz2'].includes((demo.ext || '').toLowerCase());
+                  const isWmpvp =
+                    (demo.server_name || '').includes('完美') ||
+                    (demo.path || '').toLowerCase().includes('wmpvp');
 
                   return (
                     <tr
@@ -348,9 +356,20 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
                             >
                               {formatEngineLabel(demo.engine)}
                             </span>
-                            <span className="px-1.5 py-0.2 rounded text-[10px] font-mono-num bg-[#0b0e14] text-slate-400 border border-slate-800">
-                              {demo.ext || '.dem'}
+                            <span
+                              className={`px-1.5 py-0.2 rounded text-[10px] font-mono-num border ${
+                                isZipArchive
+                                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 font-bold'
+                                  : 'bg-[#0b0e14] text-slate-400 border-slate-800'
+                              }`}
+                            >
+                              {isZipArchive ? `ZIP (${demo.ext})` : demo.ext || '.dem'}
                             </span>
+                            {isWmpvp && (
+                              <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-red-500/15 text-red-300 border border-red-500/35">
+                                完美平台
+                              </span>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -410,6 +429,18 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
 
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onOpenTSide(demo.id);
+                            }}
+                            title="进入 T 侧进攻角色与自由人/瘤子鉴定分析"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-bold border bg-purple-500/12 hover:bg-purple-500/22 text-purple-300 border-purple-500/40 transition-colors cursor-pointer"
+                          >
+                            <Compass className="w-3.5 h-3.5" />
+                            <span>T 侧分析</span>
+                          </button>
+
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
@@ -482,6 +513,10 @@ export const DemoLibraryView: React.FC<DemoLibraryViewProps> = ({
         onOpenReview={(target) => {
           setSelectedDemoId(null);
           onOpenReview(target);
+        }}
+        onOpenTSide={(id) => {
+          setSelectedDemoId(null);
+          onOpenTSide(id);
         }}
         onAddClip={onAddClip}
         onFilterPlayerHighlights={(name) => {

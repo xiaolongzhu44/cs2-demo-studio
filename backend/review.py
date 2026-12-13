@@ -34,6 +34,7 @@ from backend.parser import (
     _safe_float,
     _safe_int,
     _validate_demo_for_deep_parse,
+    resolve_and_validate_demo,
 )
 
 # CS2 Source units -> meters conversion (1 inch = 0.0254 m, ~39.37 units/m)
@@ -588,7 +589,7 @@ def analyze_match_review(
     Perform deep per-round and match-wide coaching review for one player on a CS2 demo.
     Designed to finish in ~1-3s on full 200MB demos via a single batched parse_ticks call.
     """
-    _validate_demo_for_deep_parse(demo_path)
+    playable_path, _header_peek = resolve_and_validate_demo(demo_path)
 
     demo_id = int(demo_record.get("id", 0))
     demo_filename = str(demo_record.get("filename") or os.path.basename(demo_path))
@@ -634,7 +635,7 @@ def analyze_match_review(
     target_name = selected["name"]
 
     try:
-        parser = DemoParser(demo_path)
+        parser = DemoParser(playable_path)
     except Exception as exc:
         raise DemoParseError(f"无法打开 Demo 进行复盘分析：{exc}") from exc
 

@@ -167,6 +167,15 @@ class StudioDB:
                     PRIMARY KEY (demo_id, steamid),
                     FOREIGN KEY (demo_id) REFERENCES demos(id) ON DELETE CASCADE
                 );
+
+                CREATE TABLE IF NOT EXISTS t_side_cache (
+                    demo_id INTEGER PRIMARY KEY,
+                    file_mtime REAL NOT NULL,
+                    file_size INTEGER NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL DEFAULT 0,
+                    FOREIGN KEY (demo_id) REFERENCES demos(id) ON DELETE CASCADE
+                );
                 """
             )
 
@@ -314,6 +323,7 @@ class StudioDB:
                 if changed:
                     conn.execute("DELETE FROM highlights WHERE demo_id = ?", (demo_id,))
                     conn.execute("DELETE FROM review_cache WHERE demo_id = ?", (demo_id,))
+                    conn.execute("DELETE FROM t_side_cache WHERE demo_id = ?", (demo_id,))
                     conn.execute(
                         """
                         UPDATE demos SET
@@ -883,4 +893,57 @@ class StudioDB:
                     updated_at = excluded.updated_at
                 """,
                 (did, key_sid, float(file_mtime), int(file_size), blob, time.time()),
+            )
+
+    # --- T-Side Role & Lurker Analysis Cache ---
+
+    def get_t_side_cache(
+        self,
+        demo_id: Union[int, str],
+        file_mtime: float,
+        file_size: int,
+    ) -> Optional[Dict[str, Any]]:
+        did = _to_int_id(demo_id)
+        if did is None:
+            return None
+        with self._lock, self._connect() as conn:
+            row = conn.execute(
+                "SELECT file_mtime, file_size, payload_json FROM t_side_cache WHERE demo_id = ?",
+                (did,),
+            ).fetchone()
+            if not row:
+                return None
+            if (
+                abs(float(row["file_mtime"]) - float(file_mtime)) > 1e-3
+                or int(row["file_size"]) != int(file_size)
+            ):
+                return None
+            try:
+                return json.loads(row["payload_json"])
+            except Exception:
+                return None
+
+    def save_t_side_cache(
+        self,
+        demo_id: Union[int, str],
+        file_mtime: float,
+        file_size: int,
+        payload: Dict[str, Any],
+    ) -> None:
+        did = _to_int_id(demo_id)
+        if did is None:
+            return
+        blob = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO t_side_cache (demo_id, file_mtime, file_size, payload_json, updated_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(demo_id) DO UPDATE SET
+                    file_mtime = excluded.file_mtime,
+                    file_size = excluded.file_size,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at
+                """,
+                (did, float(file_mtime), int(file_size), blob, time.time()),
             )

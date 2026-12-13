@@ -14,6 +14,7 @@ import type {
   ReplayResponse,
   ScanStartPayload,
   ScanStatus,
+  TSideAnalysisResponse,
 } from './types';
 
 async function request<T>(url: string, options?: RequestInit): Promise<T> {
@@ -257,6 +258,27 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify({ steamid: steamid || null }),
+      },
+    );
+  },
+
+  getTSideAnalysis(
+    demoId: number,
+    force = false,
+  ): Promise<TSideAnalysisResponse> {
+    const qs = force ? '?force=true' : '';
+    return request<TSideAnalysisResponse>(
+      `/api/demos/${demoId}/t-side-analysis${qs}`,
+    );
+  },
+
+  exportTSideReport(
+    demoId: number,
+  ): Promise<{ filename: string; content: string }> {
+    return request<{ filename: string; content: string }>(
+      `/api/demos/${demoId}/t-side-analysis/export`,
+      {
+        method: 'POST',
       },
     );
   },

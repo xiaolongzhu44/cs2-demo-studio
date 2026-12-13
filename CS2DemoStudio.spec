@@ -30,6 +30,8 @@ hiddenimports = [
     "backend.highlights",
     "backend.exporter",
     "backend.review",
+    "backend.t_side",
+    "backend.archive",
     # Uvicorn dynamic imports
     "uvicorn",
     "uvicorn.logging",

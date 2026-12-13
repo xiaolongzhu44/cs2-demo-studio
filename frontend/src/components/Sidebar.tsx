@@ -5,6 +5,7 @@ import {
   Flame,
   Radar,
   ClipboardCheck,
+  Compass,
   Clapperboard,
   Cpu,
   CheckCircle2,
@@ -29,11 +30,12 @@ const NAV_ITEMS: {
   sublabel: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'scanner', label: '硬盘扫描', sublabel: '全盘检索 .dem / .demo', icon: HardDrive },
+  { id: 'scanner', label: '硬盘扫描', sublabel: '检索 .dem / .demo / .zip', icon: HardDrive },
   { id: 'library', label: 'Demo 库', sublabel: '战绩面板 · 批量解析', icon: FolderKanban },
   { id: 'highlights', label: '高光发现', sublabel: '五杀 · 残局 · 花式击杀', icon: Flame },
   { id: 'radar', label: '2D 战术回放', sublabel: '雷达走位 · 击杀轴预览', icon: Radar },
   { id: 'review', label: '比赛复盘', sublabel: '选位 · 路线 · 急停 · 建议', icon: ClipboardCheck },
+  { id: 'tside', label: 'T 侧自由人分析', sublabel: '进攻角色 · 走单作用 · 瘤子鉴定', icon: Compass },
   { id: 'clips', label: '集锦清单 & 导出', sublabel: 'HLAE / CFG / EDL 剪辑', icon: Clapperboard },
 ];
 

@@ -15,6 +15,7 @@ import {
   Trophy,
   AlertTriangle,
   ClipboardCheck,
+  Compass,
 } from 'lucide-react';
 import { api } from '../api';
 import type { DemoDetailResponse, HighlightClip, PlayerStats, RadarTarget, ReviewTarget } from '../types';
@@ -41,6 +42,7 @@ interface DemoDetailDrawerProps {
   onParseComplete: () => void;
   onOpenRadar: (target: RadarTarget) => void;
   onOpenReview: (target: ReviewTarget) => void;
+  onOpenTSide: (demoId: number) => void;
   onAddClip: (highlight: HighlightClip) => Promise<void>;
   onFilterPlayerHighlights: (playerName: string) => void;
   onToast: (type: 'success' | 'error' | 'info' | 'warning', title: string, description?: string) => void;
@@ -55,6 +57,7 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
   onParseComplete,
   onOpenRadar,
   onOpenReview,
+  onOpenTSide,
   onAddClip,
   onFilterPlayerHighlights,
   onToast,
@@ -291,6 +294,17 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
                   <span className="px-2 py-0.5 rounded text-[11px] font-mono-num bg-slate-800 text-slate-300 border border-slate-700">
                     {formatEngineLabel(demo.engine)}
                   </span>
+                  {['.zip', '.gz', '.bz2'].includes((demo.ext || '').toLowerCase()) && (
+                    <span className="px-2 py-0.5 rounded text-[11px] font-mono-num font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                      ZIP 压缩包
+                    </span>
+                  )}
+                  {((demo.server_name || '').includes('完美') ||
+                    (demo.path || '').toLowerCase().includes('wmpvp')) && (
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-red-500/15 text-red-300 border border-red-500/40">
+                      完美平台
+                    </span>
+                  )}
                   {demo.parsed && (
                     <span className="font-mono-num text-sm font-black px-2.5 py-0.5 rounded bg-[#1b2232] border border-slate-700">
                       <span className="text-[#38bdf8]">CT {demo.score_ct}</span>
@@ -323,6 +337,13 @@ export const DemoDetailDrawer: React.FC<DemoDetailDrawerProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             {demo && (
               <>
+                <button
+                  onClick={() => onOpenTSide(demo.id)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 border border-purple-500/40 text-xs font-bold cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>T 侧分析</span>
+                </button>
                 <button
                   onClick={() => onOpenReview({ demoId: demo.id })}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/40 text-xs font-bold cursor-pointer"

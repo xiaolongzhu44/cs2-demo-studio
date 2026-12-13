@@ -14,6 +14,7 @@ except Exception:  # pragma: no cover
     DemoParser = None  # type: ignore
     DEMOPARSER2_AVAILABLE = False
 
+from backend.archive import is_archive_demo_path, resolve_playable_demo_path
 from backend.highlights import detect_highlights, normalize_team, normalize_weapon
 from backend.scanner import peek_demo_header
 
@@ -295,15 +296,30 @@ def _build_rounds(
     return rounds, ct_score, t_score
 
 
-def parse_demo_file(demo_id: int, demo_path: str) -> Dict[str, Any]:
+def resolve_and_validate_demo(demo_path: str) -> Tuple[str, Dict[str, Any]]:
     """
-    Deeply parse a CS2 Source 2 demo file via demoparser2.
-    Returns dict with keys: summary, players, rounds, highlights.
+    Validate demo file (raw .dem/.demo or compressed .zip/.gz/.bz2) and return
+    `(playable_dem_path, header_peek)`. Transparently extracts archive demos into cache.
     """
     header_peek = _validate_demo_for_deep_parse(demo_path)
+    if is_archive_demo_path(demo_path):
+        try:
+            playable_path = resolve_playable_demo_path(demo_path)
+        except Exception as exc:
+            raise DemoParseError(f"解压压缩包 Demo 失败：{exc}") from exc
+        return playable_path, header_peek
+    return demo_path, header_peek
+
+
+def parse_demo_file(demo_id: int, demo_path: str) -> Dict[str, Any]:
+    """
+    Deeply parse a CS2 Source 2 demo file (or compressed .zip/.gz/.bz2 demo archive) via demoparser2.
+    Returns dict with keys: summary, players, rounds, highlights.
+    """
+    playable_path, header_peek = resolve_and_validate_demo(demo_path)
 
     try:
-        parser = DemoParser(demo_path)
+        parser = DemoParser(playable_path)
         raw_header = parser.parse_header() or {}
     except Exception as exc:
         raise DemoParseError(f"解析 Demo 文件头失败，文件可能已损坏：{exc}") from exc
@@ -486,7 +502,7 @@ def extract_replay_frames(
     Extract sampled player positions & killfeed for 2D tactical radar replay preview.
     Returns {map_name, tickrate, bounds, frames, kills}.
     """
-    header_peek = _validate_demo_for_deep_parse(demo_path)
+    playable_path, header_peek = resolve_and_validate_demo(demo_path)
     start_tick = max(0, int(start_tick))
     end_tick = max(start_tick + 1, int(end_tick))
     step = max(1, int(step or 8))
@@ -501,7 +517,7 @@ def extract_replay_frames(
         wanted_ticks.append(end_tick)
 
     try:
-        parser = DemoParser(demo_path)
+        parser = DemoParser(playable_path)
         raw_header = parser.parse_header() or {}
     except Exception as exc:
         raise DemoParseError(f"无法读取 Demo 回放数据：{exc}") from exc

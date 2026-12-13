@@ -1141,3 +1141,386 @@ def test_real_cs2_demo_match_review_and_export_api(client: TestClient):
     assert "复盘" in edata["content"] or "急停" in edata["content"]
 
 
+# ---------------------------------------------------------------------------
+# 8. T-Side Role Classification & Lurker / Tumor Analysis Tests
+# ---------------------------------------------------------------------------
+
+
+def test_t_side_unit_clustering_roles_and_lurker_tumor_scoring():
+    from backend.t_side import (
+        classify_lurker_verdict,
+        classify_round_roles,
+        cluster_main_pack,
+        evaluate_lurk_round,
+    )
+
+    # 1. Spatial pack clustering: 4 T players grouped near A site (~5m apart), 1 solo lurker far away (~50m)
+    positions = {
+        "p_entry": (0.0, 0.0),
+        "p_trade": (120.0, 50.0),
+        "p_support": (220.0, -40.0),
+        "p_flex": (300.0, 80.0),
+        "p_lurker": (2200.0, 1800.0),
+    }
+    pack, centroid = cluster_main_pack(positions, link_dist_m=18.0)
+    assert pack == {"p_entry", "p_trade", "p_support", "p_flex"}
+    assert "p_lurker" not in pack
+    assert centroid[0] < 400.0 and centroid[1] < 200.0
+
+    # 2. Per-round 5-role classification
+    round_metrics = {
+        "p_entry": {
+            "solo_time_pct": 5.0,
+            "avg_dist_to_pack_m": 4.2,
+            "lead_ratio": 0.85,
+            "took_pack_opening": True,
+            "trade_support_ratio": 0.2,
+            "had_trade_event": False,
+            "utility_count": 0,
+            "planted_bomb": False,
+        },
+        "p_trade": {
+            "solo_time_pct": 8.0,
+            "avg_dist_to_pack_m": 6.5,
+            "lead_ratio": 0.35,
+            "took_pack_opening": False,
+            "trade_support_ratio": 0.72,
+            "had_trade_event": True,
+            "utility_count": 1,
+            "planted_bomb": False,
+        },
+        "p_support": {
+            "solo_time_pct": 6.0,
+            "avg_dist_to_pack_m": 8.0,
+            "lead_ratio": 0.15,
+            "took_pack_opening": False,
+            "trade_support_ratio": 0.2,
+            "had_trade_event": False,
+            "utility_count": 3,
+            "planted_bomb": True,
+        },
+        "p_flex": {
+            "solo_time_pct": 22.0,
+            "avg_dist_to_pack_m": 15.0,
+            "lead_ratio": 0.2,
+            "took_pack_opening": False,
+            "trade_support_ratio": 0.1,
+            "had_trade_event": False,
+            "utility_count": 0,
+            "planted_bomb": False,
+        },
+        "p_lurker": {
+            "solo_time_pct": 76.0,
+            "avg_dist_to_pack_m": 32.0,
+            "lead_ratio": 0.1,
+            "took_pack_opening": False,
+            "trade_support_ratio": 0.0,
+            "had_trade_event": False,
+            "utility_count": 0,
+            "planted_bomb": False,
+        },
+    }
+    roles = classify_round_roles(round_metrics)
+    assert roles == {
+        "p_entry": "entry",
+        "p_trade": "trade",
+        "p_support": "support",
+        "p_flex": "flex",
+        "p_lurker": "lurker",
+    }
+
+    # 3. Elite lurker vs severe tumor scoring & verdicts
+    elite = evaluate_lurk_round(
+        ct_pinned_count=2,
+        flank_kills=2,
+        impact_kills=2,
+        exit_garbage_kills=0,
+        sync_lag_sec=3.0,
+        pack_wiped_while_far=False,
+        solo_early_death=False,
+        t_won=True,
+        lurker_damage=185,
+        avg_dist_to_pack_m=28.0,
+    )
+    assert elite["pack_impact_score"] >= 80
+    assert elite["win_impact_score"] >= 80
+    assert elite["tumor_index"] < 28
+    assert classify_lurker_verdict(4, elite["tumor_index"]) == ("elite_lurker", "黄金自由人")
+
+    tumor = evaluate_lurk_round(
+        ct_pinned_count=0,
+        flank_kills=0,
+        impact_kills=0,
+        exit_garbage_kills=2,
+        sync_lag_sec=None,
+        pack_wiped_while_far=True,
+        solo_early_death=False,
+        t_won=False,
+        lurker_damage=110,
+        avg_dist_to_pack_m=38.0,
+    )
+    assert tumor["pack_impact_score"] <= 30
+    assert tumor["tumor_index"] >= 70
+    assert classify_lurker_verdict(5, tumor["tumor_index"]) == ("tumor", "严重脱离 · 团队瘤子")
+
+    assert classify_lurker_verdict(0, 0) == ("pack_player", "主力大部队")
+
+
+def test_t_side_sqlite_cache_invalidation_and_cascade(tmp_path: Path):
+    from backend.db import StudioDB
+
+    db = StudioDB(db_path=tmp_path / "t_side_cache.db")
+    demo_file = tmp_path / "t_match.dem"
+    demo_file.write_bytes(build_synthetic_source2_demo(map_name="de_ancient"))
+    st = os.stat(demo_file)
+
+    demo = db.upsert_scanned_demo(
+        {
+            "path": str(demo_file),
+            "filename": demo_file.name,
+            "ext": ".dem",
+            "size_bytes": st.st_size,
+            "mtime": st.st_mtime,
+            "engine": "source2",
+            "map_name": "de_ancient",
+        }
+    )
+    did = demo["id"]
+    payload = {"demo_id": did, "t_rounds_count": 12, "t_wins_count": 7}
+
+    assert db.get_t_side_cache(did, st.st_mtime, st.st_size) is None
+    db.save_t_side_cache(did, st.st_mtime, st.st_size, payload)
+    assert db.get_t_side_cache(did, st.st_mtime, st.st_size) == payload
+
+    # Mtime or size change invalidates cache
+    assert db.get_t_side_cache(did, st.st_mtime + 10.0, st.st_size) is None
+    assert db.get_t_side_cache(did, st.st_mtime, st.st_size + 64) is None
+
+    # Cascade delete when demo removed
+    assert db.delete_demo(did) is True
+    assert db.get_t_side_cache(did, st.st_mtime, st.st_size) is None
+
+
+@pytest.mark.skipif(
+    not REAL_DEMO_CANDIDATE.is_file(),
+    reason="Local real CS2 demo fixture not present",
+)
+def test_real_cs2_demo_t_side_analysis_and_export_api(client: TestClient):
+    from backend.models import TSideAnalysisResponse
+
+    job_id = client.post(
+        "/api/scan/start",
+        json={"paths": [str(REAL_DEMO_CANDIDATE)], "extensions": [".dem", ".demo"]},
+    ).json()["job_id"]
+    for _ in range(100):
+        if client.get(f"/api/scan/status/{job_id}").json()["status"] == "completed":
+            break
+        time.sleep(0.05)
+
+    demo_id = client.get("/api/demos").json()["demos"][0]["id"]
+
+    # 1. Cold T-side analysis (auto-parses demo if needed)
+    r1 = client.get(f"/api/demos/{demo_id}/t-side-analysis")
+    assert r1.status_code == 200, r1.text
+    data = r1.json()
+
+    # Strict Pydantic schema + zero NaN/Infinity JSON
+    validated = TSideAnalysisResponse.model_validate(data)
+    json.dumps(data, allow_nan=False)
+
+    assert validated.demo_id == demo_id
+    assert validated.map_name == "de_ancient"
+    assert validated.t_rounds_count >= 12
+    assert len(validated.rounds) == validated.t_rounds_count
+    assert len(validated.players) >= 5
+
+    # Verify both halves are separated cleanly on a full match
+    halves = {r.half for r in validated.rounds}
+    assert 1 in halves and 2 in halves
+
+    # Verify role diversity & lurker detail populated on lurker rounds
+    seen_roles = {pr.role for r in validated.rounds for pr in r.player_roles}
+    assert {"entry", "lurker"}.issubset(seen_roles)
+    lurk_rounds = [r for r in validated.rounds if r.has_lurker]
+    assert len(lurk_rounds) >= 1
+    assert any(pr.lurk_detail is not None for r in lurk_rounds for pr in r.player_roles if pr.is_lurker)
+    assert len(lurk_rounds[0].pack_centroid_path) >= 2
+
+    # 2. Cached hit returns identical metrics
+    r2 = client.get(f"/api/demos/{demo_id}/t-side-analysis")
+    assert r2.status_code == 200
+    assert r2.json()["t_win_rate"] == validated.t_win_rate
+
+    # 3. Markdown report export
+    exp = client.post(f"/api/demos/{demo_id}/t-side-analysis/export")
+    assert exp.status_code == 200, exp.text
+    edata = exp.json()
+    assert edata["filename"].endswith(".md")
+    assert "自由人" in edata["content"] and "瘤子" in edata["content"]
+
+
+# ---------------------------------------------------------------------------
+# 9. Perfect World (Wmpvp) .zip Archive Demo Tests (Synthetic + Real Folder)
+# ---------------------------------------------------------------------------
+
+
+def test_wmpvp_zip_archive_unit_and_non_demo_zip_ignored(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import zipfile
+
+    from backend.archive import resolve_playable_demo_path
+    from backend.scanner import peek_demo_header
+
+    cache_dir = tmp_path / "extracted_cache"
+    monkeypatch.setenv("CS2_STUDIO_CACHE_DIR", str(cache_dir))
+
+    wmpvp_dir = tmp_path / "AppData" / "Roaming" / "Wmpvp" / "demo"
+    wmpvp_dir.mkdir(parents=True)
+
+    # 1. Valid Wmpvp .zip containing a Source 2 PBDEMS2 .dem
+    demo_bytes = build_synthetic_source2_demo(
+        map_name="de_train",
+        server_name="完美世界竞技平台天梯服务器",
+        client_name="TestPlayer",
+    )
+    valid_zip = wmpvp_dir / "9219892717416042281_0.zip"
+    with zipfile.ZipFile(valid_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("9219892717416042281_0.dem", demo_bytes)
+
+    # 2. Unrelated non-demo .zip (MUST be skipped by scanner)
+    junk_zip = wmpvp_dir / "unrelated_archive.zip"
+    with zipfile.ZipFile(junk_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("readme.txt", "not a cs2 demo")
+
+    # Fast header peek directly from zip stream
+    hdr = peek_demo_header(str(valid_zip))
+    assert hdr["engine"] == "source2"
+    assert hdr["map_name"] == "de_train"
+    assert "完美世界" in hdr["server_name"]
+
+    # Scan parent AppData directory with skip_system_dirs=True (must NOT skip Wmpvp!)
+    job_id = client.post(
+        "/api/scan/start",
+        json={
+            "paths": [str(tmp_path / "AppData")],
+            "extensions": [".dem", ".demo", ".zip"],
+            "skip_system_dirs": True,
+        },
+    ).json()["job_id"]
+    for _ in range(100):
+        st = client.get(f"/api/scan/status/{job_id}").json()
+        if st["status"] in ("completed", "error"):
+            break
+        time.sleep(0.05)
+
+    assert st["status"] == "completed"
+    assert st["found_count"] == 1
+    demos = client.get("/api/demos").json()["demos"]
+    assert len(demos) == 1
+    assert demos[0]["filename"] == "9219892717416042281_0.zip"
+    assert demos[0]["ext"] == ".zip"
+    assert demos[0]["engine"] == "source2"
+    assert demos[0]["map_name"] == "de_train"
+
+    # Transparent extraction cache reuse
+    extracted1 = resolve_playable_demo_path(str(valid_zip))
+    assert extracted1.lower().endswith(".dem")
+    assert Path(extracted1).is_file()
+    assert Path(extracted1).read_bytes() == demo_bytes
+    mtime1 = os.path.getmtime(extracted1)
+    extracted2 = resolve_playable_demo_path(str(valid_zip))
+    assert extracted2 == extracted1
+    assert os.path.getmtime(extracted2) == mtime1
+
+    # Launch command & CFG export resolve .zip -> playable .dem
+    launch = client.post(
+        "/api/system/launch-cs2",
+        json={"demo_path": str(valid_zip), "start_tick": 6400, "player_name": "TestPlayer"},
+    )
+    assert launch.status_code == 200
+    cmd = launch.json()["command"]
+    assert ".dem" in cmd and ".zip" not in cmd
+
+
+REAL_WMPVP_DIR = Path(r"C:\Users\longb\AppData\Roaming\Wmpvp\demo")
+
+
+@pytest.mark.skipif(
+    not REAL_WMPVP_DIR.is_dir(),
+    reason="Local Perfect World (Wmpvp) demo directory not present",
+)
+def test_real_wmpvp_demo_folder_scan_parse_review_and_tside(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from backend.models import MatchReviewResponse, TSideAnalysisResponse
+
+    monkeypatch.setenv("CS2_STUDIO_CACHE_DIR", str(tmp_path / "wmpvp_cache"))
+
+    # 1. GET /api/drives must include 完美世界竞技平台 (Wmpvp) with exists=True
+    drives = client.get("/api/drives").json()
+    wmpvp_chips = [
+        p for p in drives["suggested_paths"]
+        if "wmpvp" in p["path"].lower() or "完美" in p["label"]
+    ]
+    assert len(wmpvp_chips) >= 1 and any(p["exists"] for p in wmpvp_chips), drives["suggested_paths"]
+
+    # 2. Scan real Wmpvp\demo with default extensions (.dem, .demo, .zip)
+    job_id = client.post(
+        "/api/scan/start",
+        json={"paths": [str(REAL_WMPVP_DIR)], "skip_system_dirs": True},
+    ).json()["job_id"]
+    for _ in range(200):
+        st = client.get(f"/api/scan/status/{job_id}").json()
+        if st["status"] in ("completed", "error"):
+            break
+        time.sleep(0.05)
+
+    assert st["status"] == "completed", st
+    demos = client.get("/api/demos", params={"ext": ".zip"}).json()["demos"]
+    assert len(demos) >= 1, "Expected real Wmpvp .zip demos to be discovered"
+    assert all(d["engine"] == "source2" and d["map_name"] for d in demos)
+
+    # 3. Pick smallest real Wmpvp .zip demo and run full parse + 2D replay + Match Review + T-Side Analysis
+    target = min(demos, key=lambda d: d["size_bytes"])
+    did = target["id"]
+
+    parsed = client.post(f"/api/demos/{did}/parse")
+    assert parsed.status_code == 200, parsed.text
+    pdata = parsed.json()
+    assert pdata["demo"]["parsed"] is True
+    assert len(pdata["players"]) >= 2
+    assert len(pdata["rounds"]) >= 1
+
+    # 2D replay
+    r0 = pdata["rounds"][0]
+    replay = client.get(
+        f"/api/demos/{did}/replay",
+        params={"start_tick": r0["start_tick"], "end_tick": r0["start_tick"] + 640, "step": 16},
+    )
+    assert replay.status_code == 200, replay.text
+    assert len(replay.json()["frames"]) >= 1
+
+    # Match Review
+    rev = client.get(f"/api/demos/{did}/review")
+    assert rev.status_code == 200, rev.text
+    MatchReviewResponse.model_validate(rev.json())
+    json.dumps(rev.json(), allow_nan=False)
+
+    # T-Side Analysis
+    tside = client.get(f"/api/demos/{did}/t-side-analysis")
+    assert tside.status_code == 200, tside.text
+    TSideAnalysisResponse.model_validate(tside.json())
+    json.dumps(tside.json(), allow_nan=False)
+
+    # Launch CS2 resolves archive to extracted .dem
+    launch = client.post(
+        "/api/system/launch-cs2",
+        json={"demo_path": target["path"], "start_tick": 1280},
+    )
+    assert launch.status_code == 200
+    assert ".dem" in launch.json()["command"] and ".zip" not in launch.json()["command"]
+
+
+
+

@@ -44,6 +44,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   const [extDem, setExtDem] = useState(true);
   const [extDemo, setExtDemo] = useState(true);
+  const [extZip, setExtZip] = useState(true);
   const [skipSystemDirs, setSkipSystemDirs] = useState(true);
   const [pickingFolder, setPickingFolder] = useState(false);
 
@@ -147,13 +148,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     const extensions: string[] = [];
     if (extDem) extensions.push('.dem');
     if (extDemo) extensions.push('.demo');
+    if (extZip) extensions.push('.zip');
 
     if (selectedPaths.length === 0) {
       onToast('warning', '请至少选择一个磁盘或目录', '勾选硬盘盘符、快捷目录或添加自定义路径');
       return;
     }
     if (extensions.length === 0) {
-      onToast('warning', '请至少勾选一种文件扩展名', '默认支持 .dem 与 .demo');
+      onToast('warning', '请至少勾选一种文件扩展名', '默认支持 .dem、.demo 与 .zip (完美平台压缩包)');
       return;
     }
 
@@ -451,7 +453,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 自定义目录与扫描规则
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                指定单独的录像文件夹，支持 .dem 和 .demo 双格式
+                支持标准 .dem / .demo 以及完美世界竞技平台 .zip 录像压缩包
               </p>
             </div>
 
@@ -513,30 +515,46 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             {/* File Extensions */}
             <div className="pt-3 border-t border-slate-800/80 space-y-2.5">
               <div className="text-xs font-semibold text-slate-300">扫描文件后缀</div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0b0e14] border border-slate-800 hover:border-slate-700 cursor-pointer">
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0b0e14] border border-slate-800 hover:border-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={extDem}
                     onChange={(e) => setExtDem(e.target.checked)}
-                    className="accent-amber-500 w-4 h-4 rounded"
+                    className="accent-amber-500 w-4 h-4 rounded shrink-0"
                   />
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-xs font-mono-num font-bold text-slate-100">.dem</div>
-                    <div className="text-[10px] text-slate-500">官方 / 平台标准</div>
+                    <div className="text-[10px] text-slate-500 truncate">官方标准</div>
                   </div>
                 </label>
 
-                <label className="flex items-center gap-2.5 p-2.5 rounded-lg bg-[#0b0e14] border border-slate-800 hover:border-slate-700 cursor-pointer">
+                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0b0e14] border border-slate-800 hover:border-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={extDemo}
                     onChange={(e) => setExtDemo(e.target.checked)}
-                    className="accent-amber-500 w-4 h-4 rounded"
+                    className="accent-amber-500 w-4 h-4 rounded shrink-0"
                   />
-                  <div>
+                  <div className="min-w-0">
                     <div className="text-xs font-mono-num font-bold text-slate-100">.demo</div>
-                    <div className="text-[10px] text-slate-500">社区 / 自定义后缀</div>
+                    <div className="text-[10px] text-slate-500 truncate">自定义后缀</div>
+                  </div>
+                </label>
+
+                <label
+                  title="自动极速检测 .zip 压缩包内是否包含 CS2 Demo（完美世界竞技平台默认格式），无需全盘解压"
+                  className="flex items-center gap-2 p-2.5 rounded-lg bg-[#0b0e14] border border-amber-500/30 hover:border-amber-500/55 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={extZip}
+                    onChange={(e) => setExtZip(e.target.checked)}
+                    className="accent-amber-500 w-4 h-4 rounded shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono-num font-bold text-amber-300">.zip</div>
+                    <div className="text-[10px] text-slate-400 truncate">完美/平台包</div>
                   </div>
                 </label>
               </div>
@@ -548,7 +566,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <div>
                     <div className="text-xs font-semibold text-slate-200">跳过系统目录</div>
                     <div className="text-[10px] text-slate-500">
-                      自动跳过 Windows / ProgramData / node_modules
+                      跳过 Windows/ProgramData，但保留完美平台 Wmpvp 等目录
                     </div>
                   </div>
                 </div>
